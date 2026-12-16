@@ -342,6 +342,45 @@ async function rehomePair(rid, node) {
   return false;
 }
 
+/**
+ * Rebind this bookmark's own pair to `node.id` when it is still bound to an
+ * old id: exactly one record carries the node's dateAdded, and the node at
+ * that record's id is not its bookmark. One hop per upload, so a renumber
+ * chain of any length settles as its bookmarks sync. A pair bound to a live
+ * bookmark at `node.id` blocks the move (applyPairChanges).
+ * @param {{ id: string, dateAdded?: number }} node
+ * @returns {Promise<string|null>} the rebound raindrop id
+ */
+async function reclaimOwnPair(node) {
+  if (typeof node.dateAdded !== "number") return null;
+  const pairs = await getPairs();
+  const own = Object.values(pairs.records).filter(
+    (r) => r?.dateAdded === node.dateAdded && String(r.bookmarkId) !== String(node.id)
+  );
+  if (own.length !== 1) return null;
+  const rec = own[0];
+  const treeIndex = await loadTreeIndex();
+  const entry = treeIndex.byId.get(String(node.id));
+  if (!entry) return null;
+  const at = rec.bookmarkId != null ? treeIndex.byId.get(String(rec.bookmarkId)) : null;
+  if (isPairBookmarkLive(rec, at)) return null;
+  const applied = await applyPairChanges([
+    {
+      type: "edge",
+      raindropId: rec.raindropId,
+      fromBookmarkId: rec.bookmarkId,
+      record: { ...rec, ...placementFromEntry(entry), lastSeenEdgeAt: Date.now() },
+    },
+  ]);
+  if (!applied.length) return null;
+  await appendLog(
+    "info",
+    `Rebound: ${rec.title || rec.url || rec.raindropId} ` +
+      `(Edge id changed from ${rec.bookmarkId} to ${node.id}).`
+  );
+  return String(rec.raindropId);
+}
+
 async function processUpload(job, ctx) {
   const { client, config, overrides, cache, getIndex } = ctx;
 
@@ -419,6 +458,11 @@ async function processUpload(job, ctx) {
     rid = moved ? ((await getRaindropId(job.id)) ?? null) : null;
     if (rid && isDifferentBookmark(await getPairRecord(rid), node)) rid = null;
   }
+
+  // Unpaired at this id: this bookmark's own pair may still be bound to its
+  // old id (a renumber chain longer than the swap rehomePair handles).
+  // dateAdded finds it; reclaim-by-URL below misses once the URL was edited.
+  if (!rid) rid = await reclaimOwnPair(node);
 
   if (rid) {
     try {
@@ -1023,6 +1067,19 @@ async function processDeleteRaindrop(job, ctx) {
     String(record.bookmarkId) !== removedBid
   ) {
     // Pair already points at another bookmark: the removed copy was not the paired one.
+    await removeEdgeRemoved(removedBid);
+    await queue.remove(job.id);
+    return;
+  }
+  // Same id, but the removed node was another bookmark (ids reassigned before
+  // the handler or since): its URL / dateAdded are not the pair's.
+  const dateAdded = entry?.dateAdded ?? job.dateAdded ?? null;
+  if (record && removedBid && !isPairBookmarkLive(record, { id: removedBid, url, dateAdded })) {
+    await appendLog(
+      "warn",
+      `Skipped Raindrop delete for ${label}: the removed bookmark is not the one paired ` +
+        "to that raindrop (ids changed); pair kept."
+    );
     await removeEdgeRemoved(removedBid);
     await queue.remove(job.id);
     return;

@@ -261,3 +261,56 @@ test("Import ties each job to its bookmark and skips nothing that is really unpa
   assert.equal(mock._raindrops.size, 3, "A reclaimed its raindrop, N created one, bystander");
   assert.equal(await eng.store.getRaindropId(map.get(a.id)), ridA);
 });
+
+/** onRemoved for the node now at `id`, with Chromium's full node payload. */
+async function removeAt(eng, id) {
+  const node = { ...bookmarks.get(id) };
+  bookmarks.delete(id);
+  await eng.sync.handleBookmarkRemoved(id, { parentId: node.parentId, node });
+}
+
+const live = (mock, rid) => mock._raindrops.get(Number(rid)) ?? null;
+
+test("deleting the bookmark now at a pair's old id never deletes that pair's raindrop", async () => {
+  const { eng, mock, a, ridA, ridB, bAt, aAt } = await swappedPair();
+  await removeAt(eng, bAt); // the user deletes B, which now holds A's old id
+  assert.equal((await jobsOfKind(eng, "delete-raindrop")).length, 0, "no delete queued for A");
+  await eng.sync.drain();
+  assert.ok(live(mock, ridA), "A's raindrop kept");
+  assert.equal(bookmarks.get(aAt)?.url, a.url, "A still in the browser");
+  assert.equal(await eng.store.hasTombstone(ridA), false, "A not tombstoned");
+  void ridB;
+});
+
+test("an undated pair at a reused id is judged by URL before a delete", async () => {
+  const { eng, mock, ridA, bAt } = await swappedPair();
+  // Records from before dateAdded was stored.
+  await eng.store.rewritePairRecords((stored) => {
+    const records = {};
+    for (const [rid, rec] of Object.entries(stored.records)) {
+      records[rid] = { ...rec, dateAdded: null };
+    }
+    return { records, result: null };
+  });
+  await removeAt(eng, bAt);
+  await eng.sync.drain();
+  assert.ok(live(mock, ridA), "A's raindrop kept: B's URL is not the pair's");
+});
+
+test("a queued Raindrop delete whose evidence is another bookmark is dropped at drain", async () => {
+  const { eng, mock, b, ridA, bAt } = await swappedPair();
+  // As an older handler would have queued it: id-only lookup, B's payload.
+  await eng.queue.enqueueJob({
+    id: `dr-${ridA}`,
+    kind: "delete-raindrop",
+    raindropId: ridA,
+    bookmarkId: bAt,
+    title: b.title,
+    url: b.url,
+    dateAdded: b.dateAdded,
+  });
+  bookmarks.delete(bAt);
+  await eng.sync.drain();
+  assert.ok(live(mock, ridA), "A's raindrop kept");
+  assert.equal((await jobsOfKind(eng, "delete-raindrop")).length, 0, "job dropped, not retried");
+});

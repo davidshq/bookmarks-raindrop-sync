@@ -24,7 +24,7 @@ import {
   collectUrlDescendants,
 } from "./bookmarks.js";
 import { isExcluded } from "./policy.js";
-import { isDifferentBookmark } from "./pair-rebind.js";
+import { isDifferentBookmark, isPairBookmarkLive } from "./pair-rebind.js";
 import { drain } from "./drain.js";
 
 /**
@@ -34,10 +34,10 @@ import { drain } from "./drain.js";
  *
  * @param {string} removedId
  * @param {{ parentId?: string, node?: object }} [removeInfo]
- * @returns {{ id: string, title?: string, url?: string, pathFolderIds: string[], liveParentId: string|null }[]}
+ * @returns {{ id: string, title?: string, url?: string, dateAdded?: number, pathFolderIds: string[], liveParentId: string|null }[]}
  *   `pathFolderIds` is nearest-first folders inside the deleted tree;
  *   `liveParentId` is the still-existing parent of the removed root.
- *   `title`/`url` come from Chromium's removed-node payload when present.
+ *   `title`/`url`/`dateAdded` come from Chromium's removed-node payload when present.
  */
 export function collectRemovedUrlNodes(removedId, removeInfo) {
   const tree = removeInfo?.node;
@@ -55,6 +55,7 @@ export function collectRemovedUrlNodes(removedId, removeInfo) {
         id: String(n.id),
         title: n.title != null ? String(n.title) : undefined,
         url: String(n.url),
+        ...(typeof n.dateAdded === "number" ? { dateAdded: n.dateAdded } : {}),
         pathFolderIds: folderAncestorsNearestFirst,
         liveParentId,
       });
@@ -82,6 +83,9 @@ let loggedMissingPayload = false;
  * `edgeRemoved` ledger and enqueues a Raindrop delete (unless under an
  * effective `exclude` policy); drain then runs the survival check. An event
  * with no payload enqueues nothing — the pair stays for the stale-id rebind.
+ * A pair bound to the removed id but recorded from another bookmark (ids were
+ * reassigned: dateAdded differs, or for undated records the URL does) is not
+ * the removed bookmark's pair and gets no delete.
  * Folder deletes walk `removeInfo.node` (Chromium's recursive payload).
  * @param {string} bookmarkId
  * @param {{ parentId?: string, node?: object }} [removeInfo] from chrome.bookmarks.onRemoved
@@ -112,6 +116,14 @@ export async function handleBookmarkRemoved(bookmarkId, removeInfo) {
   for (const target of targets) {
     const raindropId = await getRaindropId(target.id);
     if (!raindropId) continue;
+    if (!isPairBookmarkLive(await getPairRecord(raindropId), target)) {
+      await appendLog(
+        "warn",
+        `Skipped Raindrop delete for removed local bookmark ${bookmarkLogLabel(target)}: ` +
+          "its id was paired to another bookmark (ids changed); pair kept."
+      );
+      continue;
+    }
 
     const liveAncestors = target.liveParentId
       ? await ancestorIdsFromFolder(target.liveParentId)
@@ -130,6 +142,7 @@ export async function handleBookmarkRemoved(bookmarkId, removeInfo) {
         urlKey: primaryUrlKey(target.url),
         url: target.url,
         title: target.title,
+        dateAdded: target.dateAdded ?? null,
         at: Date.now(),
         bookmarkId: target.id,
         raindropId: String(raindropId),
@@ -143,6 +156,7 @@ export async function handleBookmarkRemoved(bookmarkId, removeInfo) {
       // Edge node is already gone by drain time — keep label for the completion log.
       title: target.title,
       url: target.url,
+      ...(typeof target.dateAdded === "number" ? { dateAdded: target.dateAdded } : {}),
     });
     if (added) {
       queued++;
