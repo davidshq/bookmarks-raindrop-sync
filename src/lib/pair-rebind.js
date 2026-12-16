@@ -1,4 +1,4 @@
-// Stale-id rebind rules for pair records (docs/sync-engine-rewrite.md §1).
+// Stale-id rebind rules for pair records (docs/sync-engine.md, "Identity").
 //
 // Edge bookmark ids and Raindrop ids can both go stale without the user
 // deleting anything: Chromium renumbers ids on a Bookmarks checksum mismatch,

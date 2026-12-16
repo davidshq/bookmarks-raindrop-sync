@@ -62,7 +62,7 @@ Chrome and Edge do not fork collections.
   cap); Status distinguishes a real Raindrop pause from a self wake-cap stop.
   **Pull now** waits out a Raindrop rate-limit pause and continues the same
   click (heartbeat also resumes if you close the UI).
-  Throughput / cooldown design target: [`docs/sync-architecture-right-sizing.md`](docs/sync-architecture-right-sizing.md).
+  How identity, deletes, presence and throughput work: [`docs/sync-engine.md`](docs/sync-engine.md).
   **Raindrop → browser folders** chooses create-as-needed / existing-only /
   mirror-all. Outside-root allowlist picks land under Other bookmarks / Raindrop
   (or Other favorites on Edge). Pull learns folder→collection maps (and heals

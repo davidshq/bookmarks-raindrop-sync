@@ -9,7 +9,7 @@
 // enrolled. Emptying Trash early loses the Trash signal: snapshot absence
 // still finds the delete only while absence deletes are enabled and the pair
 // migration is complete.
-// See docs/raindrop-delete-detection-options.md and OpenSpec trash-safe-status.
+// See "Trash hygiene" in docs/sync-engine.md and OpenSpec trash-safe-status.
 
 import { setReconcileState } from "./store.js";
 

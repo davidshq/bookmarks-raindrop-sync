@@ -1,4 +1,4 @@
-// Pair health for Options → Status (docs/sync-engine-rewrite.md §6).
+// Pair health for Options → Status (docs/sync-engine.md, "Pair health and Repair").
 //
 // Computed from the pair records, the Edge tree and the presence snapshot with
 // no extra requests, after each completed reconcile finish and after Repair

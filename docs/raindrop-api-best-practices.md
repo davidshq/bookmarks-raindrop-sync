@@ -2,7 +2,7 @@
 
 Practices for calling [Raindrop.io REST API v1](https://developer.raindrop.io/) from Bookmarks ↔ Raindrop sync. Grounded in the official docs plus what we already encode in `src/lib/raindrop.js`, wake budgets, and reconcile.
 
-Related decision memos: [`raindrop-delete-detection-options.md`](./raindrop-delete-detection-options.md), [`export-bulk-sync.md`](./export-bulk-sync.md), [`sync-architecture-right-sizing.md`](./sync-architecture-right-sizing.md).
+Related: [`sync-engine.md`](./sync-engine.md) (identity, deletes, presence, per-wake budget), [`export-bulk-sync.md`](./export-bulk-sync.md).
 
 Official sources (prefer `.md` URLs):
 
@@ -83,7 +83,7 @@ Warnings from the docs that affect us:
 
 - Batch **update/remove** do **not** support `collectionId=0` yet.
 - `DELETE` of a raindrop **moves it to Trash**. Deleting again from Trash (or emptying Trash) is permanent.
-- `DELETE /collection/-99` empties Trash — destroys the soft-delete signal our Trash fast path needs. See Status “Safe to empty” in the delete-detection memo.
+- `DELETE /collection/-99` empties Trash — destroys the soft-delete signal our Trash fast path needs. See [Trash hygiene](./sync-engine.md#trash-hygiene-safe-to-empty-raindrop-trash) in `sync-engine.md`.
 
 ---
 
@@ -117,8 +117,8 @@ Warnings from the docs that affect us:
 |------|--------|-----------|
 | Soft-delete detection | List `-99` (Trash fast path) | Assuming emptied Trash still shows deletes |
 | Day-to-day pull | Nested scoped list | Full `collectionId=0` every minute |
-| Bulk pair Match | `GET …/export.csv` once | Heartbeat export |
-| Confirm one id | `GET /raindrop/{id}` | N confirms without parking/Trash first |
+| Presence / hard-delete detection | `GET …/export.csv`, at most once per quiet interval | Per-id `GET /raindrop/{id}` confirms |
+| Bulk pair Match | `GET …/export.csv` once per Match | Exporting on every wake |
 
 There is **no** official bulk GET-by-ids. `ids` exists on batch **update/remove** only.
 
@@ -169,10 +169,9 @@ Spec: OpenSpec `bidirectional-sync` — Edge→Raindrop writes SHALL NOT clear R
 
 **Practices we follow:**
 
-1. Prefer Trash listing for Raindrop→Edge delete detection before burning confirm GETs.
-2. Confirm GET remains the fallback for hard-delete / emptied Trash.
-3. Park out-of-scope alives so missing-from-scoped-list does not regenerate confirm debt forever.
-4. Surface trash hygiene (“Safe to empty”) so users do not empty Trash while paired soft-deletes still need enroll.
+1. Trash listing is the fast signal for Raindrop→Edge soft deletes.
+2. Absence from a complete export snapshot is the fallback for hard deletes / emptied Trash, with a second export before acting (no per-id confirm GETs).
+3. Surface trash hygiene (“Safe to empty”) so users do not empty Trash while paired soft-deletes still need enroll.
 
 ---
 
