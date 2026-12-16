@@ -47,7 +47,10 @@ export function normalizeBulkPrompt(raw) {
       ? BULK_PROMPT_NEEDS_CHOICE
       : BULK_PROMPT_IDLE;
   const snoozedBelow =
-    raw && typeof raw === "object" && typeof raw.snoozedBelow === "number" && Number.isFinite(raw.snoozedBelow)
+    raw &&
+    typeof raw === "object" &&
+    typeof raw.snoozedBelow === "number" &&
+    Number.isFinite(raw.snoozedBelow)
       ? raw.snoozedBelow
       : null;
   return { status, snoozedBelow };
@@ -120,14 +123,14 @@ export function estimateDrainEtaMinutes(pending) {
 
 /**
  * Status banner copy.
- * @param {number} pending
+ * @param {number} pending queued import/create job count (`queue.bulkImportSize()`)
  */
 export function formatBulkQueueNotice(pending) {
   const n = Number(pending) || 0;
   const eta = estimateDrainEtaMinutes(n);
   const etaText = eta <= 1 ? "about a minute" : `~${eta} min at current drip rate`;
   return (
-    `Sync queue has ${n} job(s) (${etaText}). An Edge or Raindrop import may take a long time ` +
+    `Sync queue has ${n} import/create job(s) (${etaText}). An Edge or Raindrop import may take a long time ` +
     `if left to drip. Match from Raindrop export first (pairs overlapping URLs), or continue dripping?`
   );
 }
@@ -152,9 +155,9 @@ export async function getBulkPrompt() {
 }
 
 /**
- * Arm / evolve durable prompt from current queue depth.
- * Callers must pass depth (queue.size / list length); this module does not
- * import queue.js so enqueue can statically call here under a service worker.
+ * Arm / evolve durable prompt from current queued import-job depth
+ * (`queue.bulkImportSize()`: upload + pull-create).
+ * Callers must pass depth so this module stays below queue in the graph.
  * Omitting pending used to mean "read size()" — that created a cycle and is
  * no longer supported (a missing arg would otherwise arm as depth 0).
  * @param {number} pending

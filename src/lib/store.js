@@ -632,18 +632,23 @@ export async function applyPairChanges(changes) {
 }
 
 /**
- * Replace records wholesale under the lock (pair migration). `fn` receives the
- * current stored pairs and returns the next records plus flags.
+ * Replace records wholesale under the lock (pair migration, Match existing batch).
+ * `fn` receives the current stored pairs and returns the next records plus flags.
+ * Return `write: false` to skip persisting when nothing changed.
  * @template T
- * @param {(stored: StoredPairs) => { records: Record<string, PairRecord>, migrationPartial?: boolean, migrationLogged?: boolean, result: T }} fn
+ * @param {(stored: StoredPairs) => { records?: Record<string, PairRecord>, migrationPartial?: boolean, migrationLogged?: boolean, write?: boolean, result: T }} fn
  * @returns {Promise<T>}
  */
 export async function rewritePairRecords(fn) {
-  return mutatePairs((_records, stored) => {
+  return withLock(async () => {
+    const stored = await loadStoredPairsUnlocked();
     const out = fn(stored);
-    stored.records = out.records;
-    if (out.migrationPartial !== undefined) stored.migrationPartial = !!out.migrationPartial;
-    if (out.migrationLogged !== undefined) stored.migrationLogged = !!out.migrationLogged;
+    if (out.write !== false) {
+      stored.records = out.records;
+      if (out.migrationPartial !== undefined) stored.migrationPartial = !!out.migrationPartial;
+      if (out.migrationLogged !== undefined) stored.migrationLogged = !!out.migrationLogged;
+      await write(KEY.PAIRS, stored);
+    }
     return out.result;
   });
 }
@@ -659,7 +664,7 @@ export async function dropPairsV1Backup() {
 /* ---- Edge→Raindrop delete ledger (evidence from onRemoved payloads) ---- */
 
 /**
- * @typedef {{ urlKey: string|null, url: string, title?: string, at: number, bookmarkId: string, raindropId: string }} EdgeRemovedEntry
+ * @typedef {{ urlKey: string|null, url: string, title?: string, dateAdded?: number|null, at: number, bookmarkId: string, raindropId: string }} EdgeRemovedEntry
  */
 
 /** @returns {Promise<Record<string, EdgeRemovedEntry>>} keyed by removed bookmark id */

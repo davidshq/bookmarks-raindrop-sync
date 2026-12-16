@@ -52,6 +52,17 @@ export function isDeleteJob(job) {
   return DELETE_JOB_KINDS.has(jobKind(job));
 }
 
+/**
+ * Job kinds that create/import items on one side (queue-depth bulk prompt scope).
+ * Delete and update backlogs cannot be reduced by Match existing, so they do not
+ * trip the bulk-import pause.
+ */
+export const BULK_IMPORT_JOB_KINDS = new Set([JOB.UPLOAD, JOB.PULL_CREATE]);
+
+export function isBulkImportJob(job) {
+  return BULK_IMPORT_JOB_KINDS.has(jobKind(job));
+}
+
 /** Raindrop→Edge jobs (pull creates/updates/renames, remote-delete → local delete). */
 const RAINDROP_TO_EDGE_KINDS = new Set([
   JOB.PULL_CREATE,
@@ -117,6 +128,11 @@ export async function size() {
   return (await readQueue()).length;
 }
 
+/** Queued upload + pull-create count (the depth that arms the bulk-import prompt). */
+export async function bulkImportSize() {
+  return (await readQueue()).filter(isBulkImportJob).length;
+}
+
 /** Pending depth plus Edge→Raindrop / Raindrop→Edge splits. */
 export async function sizeByDirection() {
   return countByDirection(await readQueue());
@@ -164,7 +180,7 @@ async function noteBulkPromptAfterMutation() {
   // Cycle is avoided because queue-bulk-prompt takes pending and does not
   // import this module.
   try {
-    await noteQueueDepthForBulkPrompt(await size());
+    await noteQueueDepthForBulkPrompt(await bulkImportSize());
   } catch (err) {
     console.error("[ers] bulk prompt arm failed:", err);
   }

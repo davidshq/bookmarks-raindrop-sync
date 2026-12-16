@@ -304,3 +304,139 @@ test("upload jobs carry the node's dateAdded; a later event at the id replaces i
   await eng.queue.enqueue(bm.id, { reason: "change", dateAdded: bm.dateAdded + 5 });
   assert.equal((await eng.queue.list())[0].dateAdded, bm.dateAdded + 5);
 });
+
+test("applyMatchExisting persists a batch in a single pairs write and skips no-op writes", async () => {
+  const { eng } = await setupEngine();
+  const { KEY } = eng.constants;
+  await eng.store.ensurePairsMigrated();
+
+  const bms = [];
+  for (let i = 0; i < 25; i++) {
+    bms.push(await edgeBookmark("1", `batch-${i}`, `https://batch.example/${i}`));
+  }
+  // Seed a ghost forward link on bms[0] and an existing collectionId on target raindrop "2000".
+  await eng.store.recordSynced(bms[0].id, "ghost-1", { url: bms[0].url });
+  await eng.store.recordSynced("dead-bm", "2000", {
+    url: bms[0].url,
+    collectionId: "777",
+  });
+
+  const matched = bms.map((bm, i) => ({
+    bookmarkId: bm.id,
+    raindropId: String(2000 + i),
+    replacesRid: i === 0 ? "ghost-1" : null,
+  }));
+  // Add a duplicate and a missing bookmark to exercise in-batch dedupe/filtering.
+  matched.push({ bookmarkId: bms[1].id, raindropId: "2001", replacesRid: null });
+  matched.push({ bookmarkId: "nonexistent-bm", raindropId: "9999", replacesRid: null });
+
+  const origSet = chrome.storage.local.set;
+  let pairsWrites = 0;
+  chrome.storage.local.set = async (obj) => {
+    if (obj && KEY.PAIRS in obj) pairsWrites++;
+    return origSet(obj);
+  };
+  try {
+    const res = await eng.matchExisting.applyMatchExisting(matched, {
+      liveRaindropIds: bms.map((_, i) => String(2000 + i)),
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.paired, 25);
+    assert.equal(pairsWrites, 1, "entire batch writes KEY.PAIRS once");
+
+    const rec0 = await eng.store.getPairRecord("2000");
+    assert.equal(rec0?.bookmarkId, bms[0].id);
+    assert.equal(rec0?.collectionId, "777", "preserves existing raindrop collectionId");
+    assert.equal(rec0?.dateAdded, bms[0].dateAdded);
+    assert.equal(await eng.store.getPairRecord("ghost-1"), null, "replaced ghost record dropped");
+
+    // Re-applying the same plan matches nothing and must not write KEY.PAIRS.
+    pairsWrites = 0;
+    const noop = await eng.matchExisting.applyMatchExisting(matched, {
+      liveRaindropIds: bms.map((_, i) => String(2000 + i)),
+    });
+    assert.equal(noop.ok, true);
+    assert.equal(noop.paired, 0);
+    assert.equal(pairsWrites, 0, "no-op apply skips KEY.PAIRS write");
+  } finally {
+    chrome.storage.local.set = origSet;
+  }
+});
+
+test("bulk-import prompt counts upload and pull-create jobs, not deletes or updates", async () => {
+  const { eng } = await setupEngine();
+  const { JOB, KEY, QUEUE_BULK_PENDING_THRESHOLD } = eng.constants;
+  const { getBulkPrompt, BULK_PROMPT_IDLE, BULK_PROMPT_NEEDS_CHOICE } = eng.queueBulkPrompt;
+
+  // Enqueue >= threshold delete/update jobs: Match cannot shrink them, so prompt stays idle.
+  const jobs = [];
+  for (let i = 0; i < 70; i++) {
+    jobs.push({
+      id: `dr-${i}`,
+      kind: JOB.DELETE_RAINDROP,
+      raindropId: String(i),
+      bookmarkId: `b${i}`,
+    });
+  }
+  for (let i = 0; i < 60; i++) {
+    jobs.push({
+      id: `de-${i}`,
+      kind: JOB.DELETE_EDGE,
+      raindropId: String(100 + i),
+      bookmarkId: `e${i}`,
+    });
+  }
+  for (let i = 0; i < 40; i++) {
+    jobs.push({
+      id: `pu-${i}`,
+      kind: JOB.PULL_UPDATE,
+      raindropId: String(200 + i),
+      bookmarkId: `u${i}`,
+    });
+  }
+  await chrome.storage.local.set({ [KEY.QUEUE]: jobs });
+  // Trigger enqueue mutation path as well.
+  await eng.queue.enqueueJob({
+    id: "pu-extra",
+    kind: JOB.PULL_UPDATE,
+    raindropId: "999",
+    bookmarkId: "u999",
+  });
+
+  assert.ok((await eng.queue.size()) > QUEUE_BULK_PENDING_THRESHOLD);
+  assert.equal(await eng.queue.bulkImportSize(), 0);
+  assert.equal(
+    (await getBulkPrompt()).status,
+    BULK_PROMPT_IDLE,
+    "deletes/updates do not arm bulk prompt"
+  );
+
+  // A stale needs_choice left from an older build clears once drain sees 0 import jobs.
+  await chrome.storage.local.set({
+    [KEY.BULK_PROMPT]: { status: BULK_PROMPT_NEEDS_CHOICE, snoozedBelow: null },
+  });
+  await eng.sync.drain();
+  assert.equal(
+    (await getBulkPrompt()).status,
+    BULK_PROMPT_IDLE,
+    "stale needs_choice clears on drain"
+  );
+
+  // Enqueueing >= threshold pull-create jobs still arms needs_choice.
+  await eng.queue.clear();
+  const pullCreates = Array.from({ length: QUEUE_BULK_PENDING_THRESHOLD - 1 }, (_, i) => ({
+    id: `pc-${i}`,
+    kind: JOB.PULL_CREATE,
+    raindropId: String(i),
+    attempts: 0,
+    nextAttemptAt: 0,
+  }));
+  await chrome.storage.local.set({ [KEY.QUEUE]: pullCreates });
+  await eng.queue.enqueueJob({ id: "pc-last", kind: JOB.PULL_CREATE, raindropId: "last" });
+  assert.equal(await eng.queue.bulkImportSize(), QUEUE_BULK_PENDING_THRESHOLD);
+  assert.equal(
+    (await getBulkPrompt()).status,
+    BULK_PROMPT_NEEDS_CHOICE,
+    "pull-create spike arms prompt"
+  );
+});

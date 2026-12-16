@@ -308,8 +308,10 @@ export const BULK_EDGE_COUNT_THRESHOLD = 100;
 /** Suggest bulk when paired/edge is below this (and edge count ≥ BULK_EDGE_COUNT_THRESHOLD). */
 export const BULK_PAIR_COVERAGE_THRESHOLD = 0.3;
 /**
- * Durable queue size at which Status offers Match / continue-drip (external
- * HTML import storms, etc.). Snooze clears when pending drops below half.
+ * Queued import-job count (`upload` + `pull-create`) at which Status offers
+ * Match / continue-drip (external HTML import storms, etc.). Delete and update
+ * jobs do not count here — Match cannot shrink them. Snooze clears when the
+ * import-job count drops below half.
  */
 export const QUEUE_BULK_PENDING_THRESHOLD = 150;
 /**

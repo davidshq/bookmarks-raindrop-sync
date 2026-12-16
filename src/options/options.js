@@ -479,12 +479,20 @@ function promptBulkGate(assessment, opLabel, op) {
   return cont ? "continue" : "cancel";
 }
 
+let matchExistingInFlight = false;
+
 /**
  * Run Match existing. Guided flows may skip the dry-run confirm.
+ * Guards against overlapping runs and disables both Match entry buttons while
+ * dry-run or apply is in flight.
  * @param {{ statusEl: HTMLElement, offerDryRun: boolean }} opts
- * @returns {Promise<'applied' | 'nothing' | 'cancelled' | 'failed' | 'rate_limited'>}
+ * @returns {Promise<'applied' | 'nothing' | 'cancelled' | 'failed' | 'rate_limited' | 'in_flight'>}
  */
 async function runMatchExistingFlow({ statusEl, offerDryRun }) {
+  if (matchExistingInFlight) return "in_flight";
+  matchExistingInFlight = true;
+  const buttons = [$("matchExisting"), $("bulkQueueMatch")].filter(Boolean);
+  for (const btn of buttons) btn.disabled = true;
   statusEl.textContent = "Downloading Raindrop export + matching (may take a minute)…";
   try {
     const plan = await chrome.runtime.sendMessage({ type: MSG.MATCH_EXISTING_PLAN });
@@ -537,6 +545,9 @@ async function runMatchExistingFlow({ statusEl, offerDryRun }) {
   } catch (err) {
     statusEl.textContent = `Match failed: ${err.message}`;
     return "failed";
+  } finally {
+    matchExistingInFlight = false;
+    for (const btn of buttons) btn.disabled = false;
   }
 }
 
@@ -577,7 +588,12 @@ async function withBulkMatchGate({ assess, opLabel, op, statusEl }) {
       statusEl: $("matchExistingStatus"),
       offerDryRun: true,
     });
-    if (result === "cancelled" || result === "failed" || result === "rate_limited") {
+    if (
+      result === "cancelled" ||
+      result === "failed" ||
+      result === "rate_limited" ||
+      result === "in_flight"
+    ) {
       statusEl.textContent = `${short} not started (Match did not finish).`;
       refreshStatus();
       return false;

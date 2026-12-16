@@ -12,7 +12,8 @@ import { pendingUploadIds } from "./queue.js";
 import {
   getConfig,
   getPairs,
-  recordSynced,
+  makePairRecord,
+  rewritePairRecords,
   appendLog,
   isRateLimited,
   ensurePairsMigrated,
@@ -243,7 +244,9 @@ export async function planMatchExisting() {
 }
 
 /**
- * Apply a previously computed plan.
+ * Apply a previously computed plan in a single locked `pairs` write.
+ * Re-validates each row against live storage under the pair lock so concurrent
+ * uploads/deletes win, without per-row storage read/write amplification.
  * @param {MatchPair[]} matched
  * @param {{ liveRaindropIds?: Iterable<string> }} [opts] export ids from the plan;
  *   when given, a forward link to an id outside the export is stale (rebind).
@@ -263,38 +266,92 @@ export async function applyMatchExisting(matched, { liveRaindropIds } = {}) {
   );
   const liveRids = liveRaindropIds ? new Set([...liveRaindropIds].map(String)) : undefined;
 
-  let paired = 0;
-  for (const row of matched) {
-    if (!row?.bookmarkId || !row?.raindropId) continue;
-    const bid = String(row.bookmarkId);
-    const rid = String(row.raindropId);
-    if (!nodes.has(bid)) continue;
-    const pairs = await getPairs();
-    // Changed since the plan (e.g. an upload paired it to a new raindrop that
-    // is not in the export snapshot) → skip; the new pair wins.
-    const now = pairs.byBookmark?.[bid];
-    const planned = row.replacesRid ?? null;
-    if ((now != null ? String(now) : null) !== (planned != null ? String(planned) : null)) {
-      continue;
+  const paired = await rewritePairRecords((stored) => {
+    const records = { ...(stored.records || {}) };
+    /** @type {Record<string, string>} */
+    const byBookmark = {};
+    /** @type {Record<string, string>} */
+    const byRaindrop = {};
+    /** @type {Map<string, Set<string>>} every raindrop id bound to a bookmark id */
+    const ridsByBookmark = new Map();
+    for (const [r, rec] of Object.entries(records)) {
+      if (rec?.bookmarkId == null) continue;
+      const b = String(rec.bookmarkId);
+      byBookmark[b] = r;
+      byRaindrop[r] = b;
+      let set = ridsByBookmark.get(b);
+      if (!set) {
+        set = new Set();
+        ridsByBookmark.set(b, set);
+      }
+      set.add(r);
     }
-    // Only the raindrop's current holder matters: live while its URL matches.
-    const holder = pairs.byRaindrop?.[rid];
-    const liveHolder =
-      holder != null &&
-      isPairBookmarkLive(pairs.records[rid], treeIndex.byId.get(String(holder)), pending)
-        ? new Set([String(holder)])
-        : new Set();
-    if (classifyPairClaim(bid, rid, pairs, liveHolder, liveRids) !== "match") continue;
-    const { node, segments } = nodes.get(bid);
-    await recordSynced(bid, rid, {
-      url: node.url,
-      title: node.title ?? null,
-      edgeParentId: node.parentId ?? null,
-      edgePathAtSync: segments,
-      dateAdded: node.dateAdded ?? null,
-    });
-    paired++;
-  }
+
+    const now = Date.now();
+    let count = 0;
+    for (const row of matched) {
+      if (!row?.bookmarkId || !row?.raindropId) continue;
+      const bid = String(row.bookmarkId);
+      const rid = String(row.raindropId);
+      if (!nodes.has(bid)) continue;
+      // Changed since the plan (e.g. an upload paired it to a new raindrop that
+      // is not in the export snapshot) → skip; the new pair wins.
+      const currentRid = byBookmark[bid];
+      const planned = row.replacesRid ?? null;
+      if (
+        (currentRid != null ? String(currentRid) : null) !==
+        (planned != null ? String(planned) : null)
+      ) {
+        continue;
+      }
+      // Only the raindrop's current holder matters: live while its URL matches.
+      const holder = byRaindrop[rid];
+      const liveHolder =
+        holder != null &&
+        isPairBookmarkLive(records[rid], treeIndex.byId.get(String(holder)), pending)
+          ? new Set([String(holder)])
+          : new Set();
+      if (classifyPairClaim(bid, rid, { byBookmark, byRaindrop }, liveHolder, liveRids) !== "match")
+        continue;
+
+      // Drop any prior records bound to this bookmark (mirrors recordSynced).
+      const priorRids = ridsByBookmark.get(bid);
+      if (priorRids) {
+        for (const oldRid of priorRids) {
+          if (oldRid === rid) continue;
+          delete records[oldRid];
+          if (byRaindrop[oldRid] === bid) delete byRaindrop[oldRid];
+        }
+        priorRids.clear();
+      }
+      // Unlink any stale bookmark that previously held this raindrop.
+      if (holder != null && holder !== bid) {
+        if (byBookmark[holder] === rid) delete byBookmark[holder];
+        ridsByBookmark.get(holder)?.delete(rid);
+      }
+
+      const { node, segments } = nodes.get(bid);
+      const prev = records[rid] || {};
+      records[rid] = makePairRecord(rid, {
+        bookmarkId: bid,
+        url: node.url,
+        title: node.title ?? null,
+        collectionId: prev.collectionId ?? null,
+        edgeParentId: node.parentId ?? null,
+        edgePathAtSync: segments,
+        dateAdded: node.dateAdded ?? null,
+        lastSeenEdgeAt: now,
+        lastSeenRaindropAt: now,
+      });
+      byBookmark[bid] = rid;
+      byRaindrop[rid] = bid;
+      if (priorRids) priorRids.add(rid);
+      else ridsByBookmark.set(bid, new Set([rid]));
+      count++;
+    }
+
+    return { records, write: count > 0, result: count };
+  });
 
   await appendLog(
     "info",

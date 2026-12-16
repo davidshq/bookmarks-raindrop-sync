@@ -17,11 +17,7 @@ export const LEGACY_ROOT_NAME = "Edge";
 /** Default sync-root collection title for new installs. */
 export const DEFAULT_ROOT_NAME = "Bookmarks";
 
-const TOOLBAR_ALIASES = new Set([
-  "favorites bar",
-  "bookmarks bar",
-  "bookmarks toolbar",
-]);
+const TOOLBAR_ALIASES = new Set(["favorites bar", "bookmarks bar", "bookmarks toolbar"]);
 
 const OTHER_ALIASES = new Set(["other favorites", "other bookmarks"]);
 

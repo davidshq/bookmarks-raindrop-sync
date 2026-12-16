@@ -90,11 +90,11 @@ async function planOrRateLimited(run, empty) {
 }
 
 /** Bulk-queue prompt fields shared by GET_STATUS and GET_BULK_PROMPT. */
-async function bulkPromptPayload(pending) {
+async function bulkPromptPayload(bulkPending) {
   return {
-    bulkPrompt: await noteQueueDepthForBulkPrompt(pending),
-    bulkEtaMinutes: estimateDrainEtaMinutes(pending),
-    bulkNotice: formatBulkQueueNotice(pending),
+    bulkPrompt: await noteQueueDepthForBulkPrompt(bulkPending),
+    bulkEtaMinutes: estimateDrainEtaMinutes(bulkPending),
+    bulkNotice: formatBulkQueueNotice(bulkPending),
   };
 }
 
@@ -176,7 +176,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           const config = await getConfig();
           const pendingByDirection = await queue.sizeByDirection();
           const pending = pendingByDirection.total;
-          const bulk = await bulkPromptPayload(pending);
+          const bulk = await bulkPromptPayload(await queue.bulkImportSize());
           const reconcile = await getReconcileState();
           const trashSafe =
             config.syncMode === SYNC_MODE.BIDIRECTIONAL ? buildTrashSafePayload(reconcile) : null;
@@ -229,7 +229,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         case MSG.GET_BULK_PROMPT: {
           const pending = await queue.size();
-          sendResponse({ ok: true, pending, ...(await bulkPromptPayload(pending)) });
+          const bulkPending = await queue.bulkImportSize();
+          sendResponse({ ok: true, pending, ...(await bulkPromptPayload(bulkPending)) });
           break;
         }
         case MSG.CONTINUE_BULK_DRIP: {

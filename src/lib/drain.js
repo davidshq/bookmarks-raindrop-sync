@@ -103,8 +103,8 @@ async function drainLoop(budget) {
   if (await isRateLimited()) return;
 
   const pending = await queue.size();
-  // Evolve arm/snooze/clear from depth before gating (natural drain can clear).
-  await noteQueueDepthForBulkPrompt(pending);
+  // Evolve arm/snooze/clear from import-job depth before gating (natural drain can clear).
+  await noteQueueDepthForBulkPrompt(await queue.bulkImportSize());
   if (await gateDrainForBulkPrompt()) {
     await setStatus({ pending });
     return;
