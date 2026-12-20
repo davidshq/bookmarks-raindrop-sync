@@ -4,6 +4,15 @@
 //
 // exportRaindropsCsv returns a real `id,title,url` CSV of the live (non-Trash)
 // raindrops, the same shape the presence snapshot parses.
+//
+// Matches the real API where it matters to the engine (checked against the
+// test account, 2026-12-20):
+// - lists and search results are newest-first;
+// - a page holds at most 50 items, whatever perPage asks; `count` is the total;
+// - search is not exact: ids in `_searchMisses` never show up in search;
+// - DELETE on a live raindrop moves it to Trash; DELETE on a Trash item
+//   removes it permanently;
+// - GET on a Trash item returns it with `removed: true` (not a 404).
 
 /** Quote one CSV field (RFC 4180). */
 function csvField(v) {
@@ -11,10 +20,15 @@ function csvField(v) {
   return /[",\n\r]/.test(t) ? `"${t.replaceAll('"', '""')}"` : t;
 }
 
-/** One listRaindrops page of `all` plus the total count. */
+/** Real API page-size cap (perpage above this is clamped). */
+const MAX_PER_PAGE = 50;
+
+/** One newest-first listRaindrops page of `all` plus the total count. */
 function pageOf(all, page, perPage) {
-  const start = page * perPage;
-  return { items: all.slice(start, start + perPage), count: all.length };
+  const size = Math.min(perPage, MAX_PER_PAGE);
+  const sorted = [...all].sort((a, b) => b._id - a._id); // ids grow with creation
+  const start = page * size;
+  return { items: sorted.slice(start, start + size), count: all.length };
 }
 
 export function makeMockRaindrop() {
@@ -22,6 +36,8 @@ export function makeMockRaindrop() {
   const collections = new Map(); // id -> { _id, title, parent }
   const raindrops = new Map(); // id -> item
   const trash = new Map();
+  /** Ids that search never returns (real search is full-text, not a lookup). */
+  const searchMisses = new Set();
   /** @type {{ listRaindrops: number, createRaindrop: number, deleteRaindrop: number, exportRaindropsCsv: number, getRaindrop: number, updateRaindrop: number, searchRaindrops: number }} */
   const calls = {
     listRaindrops: 0,
@@ -48,6 +64,42 @@ export function makeMockRaindrop() {
     return item;
   };
 
+  /** GET /raindrops/{collectionId} without counting the call. */
+  const listPage = (
+    collectionId,
+    { nested = false, page = 0, perPage = 50, search = undefined } = {}
+  ) => {
+    // Trash is a system collection — items live in `_trash`, not under a real parent.
+    if (Number(collectionId) === -99) {
+      return pageOf([...trash.values()], page, perPage);
+    }
+    if (search != null && String(search).trim() !== "") {
+      const q = String(search).toLowerCase();
+      const all = [...raindrops.values()].filter(
+        (r) =>
+          !searchMisses.has(r._id) &&
+          (String(r.link || "")
+            .toLowerCase()
+            .includes(q) ||
+            String(r.title || "")
+              .toLowerCase()
+              .includes(q))
+      );
+      return pageOf(all, page, perPage);
+    }
+    const under = new Set();
+    const walk = (id) => {
+      under.add(Number(id));
+      for (const c of collections.values()) {
+        if (c.parent?.$id === Number(id) || String(c.parent?.$id) === String(id)) walk(c._id);
+      }
+    };
+    if (nested) walk(collectionId);
+    else under.add(Number(collectionId));
+    const all = [...raindrops.values()].filter((r) => under.has(Number(r.collection?.$id)));
+    return pageOf(all, page, perPage);
+  };
+
   return {
     async getUser() {
       return { _id: 1, fullName: "mock" };
@@ -72,48 +124,21 @@ export function makeMockRaindrop() {
       calls.createRaindrop++;
       return addRaindrop(collectionId, { link, title: title || link });
     },
-    async listRaindrops(
-      collectionId,
-      { nested = false, page = 0, perPage = 50, search = undefined } = {}
-    ) {
+    async listRaindrops(collectionId, opts = {}) {
       calls.listRaindrops++;
-      // Trash is a system collection — items live in `_trash`, not under a real parent.
-      if (Number(collectionId) === -99) {
-        return pageOf([...trash.values()], page, perPage);
-      }
-      if (search != null && String(search).trim() !== "") {
-        const q = String(search).toLowerCase();
-        const all = [...raindrops.values()].filter(
-          (r) =>
-            String(r.link || "")
-              .toLowerCase()
-              .includes(q) ||
-            String(r.title || "")
-              .toLowerCase()
-              .includes(q)
-        );
-        return pageOf(all, page, perPage);
-      }
-      const under = new Set();
-      const walk = (id) => {
-        under.add(Number(id));
-        for (const c of collections.values()) {
-          if (c.parent?.$id === Number(id) || String(c.parent?.$id) === String(id)) walk(c._id);
-        }
-      };
-      if (nested) walk(collectionId);
-      else under.add(Number(collectionId));
-      const all = [...raindrops.values()].filter((r) => under.has(Number(r.collection?.$id)));
-      return pageOf(all, page, perPage);
+      return listPage(collectionId, opts);
     },
-    async searchRaindrops(query, { perPage = 50 } = {}) {
+    async searchRaindrops(query, { page = 0, perPage = 50 } = {}) {
       calls.searchRaindrops++;
-      return this.listRaindrops(0, { page: 0, perPage, search: query });
+      return listPage(0, { page, perPage, search: query });
     },
     async getRaindrop(id) {
       calls.getRaindrop++;
-      // Live items only — trashed ids are "gone" for delete-detection confirms.
-      return raindrops.get(Number(id)) || null;
+      const live = raindrops.get(Number(id));
+      if (live) return live;
+      const trashed = trash.get(Number(id));
+      if (trashed) return { ...trashed, removed: true };
+      throw new Error(`Raindrop GET /raindrop/${id} failed: 404`);
     },
     async updateRaindrop(id, patch) {
       calls.updateRaindrop++;
@@ -137,6 +162,8 @@ export function makeMockRaindrop() {
       if (item) {
         raindrops.delete(Number(id));
         trash.set(Number(id), { ...item, collection: { $id: -99 } });
+      } else {
+        trash.delete(Number(id)); // second DELETE: gone for good
       }
     },
     async exportRaindropsCsv(collectionId = 0) {
@@ -151,6 +178,7 @@ export function makeMockRaindrop() {
     _collections: collections,
     _raindrops: raindrops,
     _trash: trash,
+    _searchMisses: searchMisses,
     _calls: calls,
     /** Total requests across every counted method. */
     _totalCalls() {

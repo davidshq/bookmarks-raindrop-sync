@@ -24,6 +24,8 @@ import {
  *   bookmarkId: string,
  *   raindropId: string,
  *   replacesRid?: string|null,
+ *   url?: string,
+ *   dateAdded?: number|null,
  * }} MatchPair
  */
 
@@ -85,7 +87,7 @@ export function classifyPairClaim(bid, rid, pairs, liveIds, liveRaindropIds) {
  * Build a Match existing plan from CSV text + current Edge bookmarks / pairs.
  * Pure aside from bookmark/pair reads when used via planMatchExisting().
  * @param {string} csvText
- * @param {{ id: string, url: string }[]} edgeBookmarks
+ * @param {{ id: string, url: string, dateAdded?: number|null }[]} edgeBookmarks
  * @param {{ byBookmark: Record<string, string>, byRaindrop: Record<string, string> }} pairs
  * @param {{ liveBookmarkIds?: Iterable<string> }} [opts] every live Edge id, when
  *   `edgeBookmarks` is only the in-scope subset: a pair held by a live bookmark
@@ -103,6 +105,7 @@ export function planMatchFromExport(csvText, edgeBookmarks, pairs, { liveBookmar
 
   /** @type {Map<string, Set<string>>} bid → candidate rids */
   const candidates = new Map();
+  const bookmarkById = new Map(edgeBookmarks.map((b) => [String(b.id), b]));
   let edgeOnly = 0;
   let ambiguous = 0;
 
@@ -155,11 +158,15 @@ export function planMatchFromExport(csvText, edgeBookmarks, pairs, { liveBookmar
     }
     // Record the forward link this row replaces (a stale ghost id, or none) so
     // Apply can refuse if drain re-paired the bookmark after the export.
+    // url + dateAdded let Apply confirm the id still names this bookmark.
     const prior = pairs.byBookmark?.[bid];
+    const bm = bookmarkById.get(bid);
     matched.push({
       bookmarkId: bid,
       raindropId: rid,
       replacesRid: prior != null ? String(prior) : null,
+      url: bm.url,
+      dateAdded: bm.dateAdded ?? null,
     });
     claimedRids.add(rid);
   }
@@ -183,6 +190,18 @@ export function planMatchFromExport(csvText, edgeBookmarks, pairs, { liveBookmar
     /** Export ids, so Apply can honour the same stale-forward-link rule. */
     raindropIds: [...liveRaindropIds],
   };
+}
+
+/**
+ * Whether the live node at a planned row's bookmark id is still the bookmark
+ * the plan saw: same dateAdded when both have it, else a URL sharing a match
+ * key. A row without a URL (older plan) falls back to the id. No pending-upload
+ * vouching: a queued upload says nothing about which bookmark the plan saw.
+ * @param {{ url?: string|null, dateAdded?: number|null }} row
+ * @param {{ id: string, url?: string, dateAdded?: number|null }|null|undefined} entry
+ */
+export function isPlannedBookmarkLive(row, entry) {
+  return isPairBookmarkLive({ url: row?.url ?? null, dateAdded: row?.dateAdded ?? null }, entry);
 }
 
 /**
@@ -220,7 +239,7 @@ export async function fetchExportForPlan(empty) {
 export function inScopeBookmarks(treeIndex) {
   return [...treeIndex.byId.values()]
     .filter((e) => e.inScope)
-    .map((e) => ({ id: e.id, url: e.url }));
+    .map((e) => ({ id: e.id, url: e.url, dateAdded: e.dateAdded ?? null }));
 }
 
 /**
@@ -294,6 +313,8 @@ export async function applyMatchExisting(matched, { liveRaindropIds } = {}) {
       const bid = String(row.bookmarkId);
       const rid = String(row.raindropId);
       if (!nodes.has(bid)) continue;
+      // The id may name another bookmark since the plan (renumber, restore).
+      if (!isPlannedBookmarkLive(row, treeIndex.byId.get(bid))) continue;
       // Changed since the plan (e.g. an upload paired it to a new raindrop that
       // is not in the export snapshot) → skip; the new pair wins.
       const currentRid = byBookmark[bid];

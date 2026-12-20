@@ -340,11 +340,12 @@ export class RaindropClient {
   /**
    * Library-wide search (collection `0` = all except Trash). Callers MUST
    * hard-filter hits (e.g. urlMatchKeys) — Raindrop search is not exact-URL.
+   * Results are newest-first, at most 50 per page; `count` is the full total.
    * @param {string} query
-   * @param {{ perPage?: number }} [opts]
+   * @param {{ page?: number, perPage?: number }} [opts]
    */
-  async searchRaindrops(query, { perPage = RAINDROP_LIST_PER_PAGE } = {}) {
-    return this.listRaindrops(0, { page: 0, perPage, search: query });
+  async searchRaindrops(query, { page = 0, perPage = RAINDROP_LIST_PER_PAGE } = {}) {
+    return this.listRaindrops(0, { page, perPage, search: query });
   }
 
   async getRaindrop(id) {

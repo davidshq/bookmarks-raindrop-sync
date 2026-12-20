@@ -81,8 +81,12 @@ with its URL (`tryReclaimRaindropByUrl`):
 
 1. The presence snapshot (free when fresh), plus raindrops this engine paired
    after that export began.
-2. One `searchRaindrops(url)` when the snapshot is stale and cannot be
+2. `searchRaindrops(url)` when the snapshot is stale and cannot be
    refreshed, or predates the job's `createAttemptedAt` (a crashed create).
+   Search is full-text and newest-first, so it reads up to
+   `SEARCH_FALLBACK_MAX_PAGES` (4) pages of 50. If that cap cuts the results
+   off with no URL match, the job defers instead of creating a possible
+   duplicate.
 
 A claimable match binds and updates placement. A move whose matches are all
 owned by other live bookmarks is dropped; a plain create in that conflict
@@ -222,7 +226,8 @@ rate limit, bulk pause). Never call an internal cap "rate-limit budget".
 Rejected approaches; do not reintroduce:
 
 - Treating an Edge bookmark or folder id as identity without `dateAdded`.
-- Treating absence, a 404, or an id-only lookup as intent to delete.
+- Treating a 404, an id-only lookup, or absence from a single or incomplete
+  snapshot as intent to delete.
 - Editing the `Bookmarks` file on disk, running or not (AGENTS.md).
 - "Fixing slowness" by raising fixed caps while keeping long cooldowns.
 - "Unknown remaining → be bold", or a continuous fill-the-minute loop.
@@ -243,12 +248,16 @@ Vitest (`npm test`). Invariants and where they are tested:
 | Migration drops unresolvable ghosts | `pairs.test.mjs` |
 
 Live API scripts (`test:integration`, `test:smoke-bulk`) use the test account
-only (AGENTS.md).
+only (AGENTS.md). `test:integration` includes a renumber scenario
+(`scenarioRenumberedIds`): delete and URL-edit after a renumber, checked against
+real Raindrop.
 
-## Rollout on the primary profile (pending)
+## Rollout on the primary profile (done)
 
-Take a Raindrop export and a copy of the Bookmarks file first (AGENTS.md).
-Then check:
+The rewrite is loaded on the primary Edge profile (openspec
+`sync-engine-rewrite` tasks 9.1–9.4). The steps, to repeat on any other
+profile: take a Raindrop export and a copy of the Bookmarks file first
+(AGENTS.md), then check:
 
 1. The one-line `Pair migration:` log entry.
 2. Status pair health: zero stale-id pairs and an unchanged breaker count

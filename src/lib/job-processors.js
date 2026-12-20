@@ -67,7 +67,7 @@ import {
   renamableFolder,
 } from "./bookmarks.js";
 import { resolvePolicy, isExcluded } from "./policy.js";
-import { isNotFoundError, AuthError, RateLimitError } from "./raindrop.js";
+import { isNotFoundError, AuthError, RateLimitError, RaindropError } from "./raindrop.js";
 import {
   ensureCollectionPath,
   findRootCollection,
@@ -83,7 +83,12 @@ import { canCreateRaindropOnlyPath } from "./allowlist.js";
 import { computePullUpdatePlan } from "./pull-update.js";
 import { filterUrlMatchingItems, pickMoveRebindCandidate } from "./move-rebind.js";
 import { pickUrlMatches, primaryUrlKey, urlMatchKind } from "./url-match.js";
-import { PRESENCE_STALE_MS } from "./constants.js";
+import {
+  PRESENCE_STALE_MS,
+  RAINDROP_LIST_PER_PAGE,
+  SEARCH_FALLBACK_MAX_PAGES,
+  isListPageDone,
+} from "./constants.js";
 import { ensurePresence, isUsableForUrls, resolveIdsForUrl } from "./presence.js";
 import { loadTreeIndex, treeEntriesByDateAdded } from "./tree-index.js";
 import {
@@ -168,9 +173,14 @@ async function pickClaimable(bookmarkId, rids, liveRaindropIds) {
 
 /**
  * Find an existing raindrop for this URL before creating one. Snapshot first
- * (free when fresh); one search when the snapshot is stale and cannot be
+ * (free when fresh); a paged search when the snapshot is stale and cannot be
  * refreshed, or predates this job's createAttemptedAt (it cannot see a create
  * that a crashed drain already sent).
+ *
+ * The search reads up to SEARCH_FALLBACK_MAX_PAGES pages and stops at the
+ * last page. If the cap cuts it short with no URL match, it throws so the job
+ * retries later (ideally against a fresh snapshot) instead of creating what may
+ * be a duplicate.
  * @param {{ id: string, createAttemptedAt?: number }} job
  * @param {string} url
  * @param {{ client: import("./raindrop.js").RaindropClient, budget?: import("./wake-budget.js").WakeBudget|null }} ctx
@@ -203,8 +213,25 @@ async function tryReclaimRaindropByUrl(job, url, ctx) {
     const pick = await pickClaimable(job.id, rids, known);
     return { ...pick, linkMatch: !pick.rid ? "none" : exact ? "exact" : resolved.match };
   }
-  const { items } = await client.searchRaindrops(url);
-  const matching = filterUrlMatchingItems(url, items);
+  const matching = [];
+  let complete = false;
+  for (let page = 0; page < SEARCH_FALLBACK_MAX_PAGES; page++) {
+    const { items, count } = await client.searchRaindrops(url, {
+      page,
+      perPage: RAINDROP_LIST_PER_PAGE,
+    });
+    matching.push(...filterUrlMatchingItems(url, items));
+    if (isListPageDone(page, RAINDROP_LIST_PER_PAGE, items, count)) {
+      complete = true;
+      break;
+    }
+  }
+  if (!complete && !matching.length) {
+    throw new RaindropError(
+      `URL search had more than ${SEARCH_FALLBACK_MAX_PAGES * RAINDROP_LIST_PER_PAGE} hits ` +
+        `and none matched; deferring create to avoid a duplicate: ${url}`
+    );
+  }
   const pick = await pickClaimable(
     job.id,
     matching.map((item) => String(item._id))

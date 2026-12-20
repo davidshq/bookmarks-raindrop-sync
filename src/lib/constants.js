@@ -300,6 +300,12 @@ export const RAINDROP_TRASH_COLLECTION_ID = -99;
 export const MAX_TRASH_PAGES_PER_TICK = 5;
 /** Raindrop list page size (API max 50). */
 export const RAINDROP_LIST_PER_PAGE = 50;
+/**
+ * Max search pages the URL-reclaim fallback reads (50 hits each). Search is
+ * full-text and newest-first, so an exact match can sit past page 0; past this
+ * cap with no match the upload defers instead of risking a duplicate.
+ */
+export const SEARCH_FALLBACK_MAX_PAGES = 4;
 
 /** Import is a bulk candidate when would-queue unpaired count is at least this. */
 export const BULK_UNPAIRED_IMPORT_THRESHOLD = 200;

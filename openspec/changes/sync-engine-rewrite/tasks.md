@@ -64,4 +64,4 @@
 - [x] 9.1 Take a Raindrop export and a copy of the Bookmarks file per `AGENTS.md` before loading the build on the primary profile
 - [x] 9.2 Load the build, confirm the migration summary log line, and confirm Status shows zero stale-id pairs and an unchanged breaker count after the first reconcile finish
 - [x] 9.3 Confirm `PAIRS_V1_BACKUP` is dropped after the next completed finish
-- [x] 9.4 Update `docs/sync-engine-rewrite.md` "Known issues" and "Sequencing" to reflect what shipped, and update `AGENTS.md` if any rule wording changed
+- [x] 9.4 Update `docs/sync-engine-rewrite.md` "Known issues" and "Sequencing" to reflect what shipped, and update `AGENTS.md` if any rule wording changed (that doc has since been merged into `docs/sync-engine.md`, with known issues in `docs/known-issues.md`)

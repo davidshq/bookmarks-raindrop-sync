@@ -10,6 +10,7 @@ import {
   jobsOfKind,
   storage,
   warmPresence,
+  renumberBookmarks,
 } from "./helpers/engine.mjs";
 
 test("record written on sync carries url, placement and timestamps", async () => {
@@ -274,6 +275,103 @@ test("Repair prunes a pair whose id now holds another bookmark", async () => {
   );
   assert.equal(plan.keptPairs["12"], undefined, "reused id is not kept");
   assert.equal(plan.pruneEdgeDead, 1);
+});
+
+/**
+ * Two bookmarks under the bar; only `a` has a raindrop. Renumbering in reverse
+ * from a's id hands a's old id to `b`, as Edge does after a checksum failure
+ * between a dry-run and its apply.
+ */
+async function renumberAfterPlanSetup() {
+  const engine = await setupEngine();
+  const { mock, root } = engine;
+  const a = await edgeBookmark("1", "a", "https://plan.example/a");
+  const b = await edgeBookmark("1", "b", "https://plan.example/b");
+  const item = mock._seedRich(root._id, { link: a.url, title: "a" });
+  const renumber = () => {
+    const map = renumberBookmarks({ start: Number(a.id), reverse: true });
+    assert.equal(map.get(b.id), a.id, "b now holds a's old id");
+    return map;
+  };
+  return { ...engine, a, b, rid: String(item._id), renumber };
+}
+
+test("Match apply skips a row whose bookmark id was renumbered onto another bookmark", async () => {
+  const { eng, a, rid, renumber } = await renumberAfterPlanSetup();
+  const plan = await eng.matchExisting.planMatchExisting();
+  const row = plan.matched.find((m) => m.bookmarkId === a.id);
+  assert.equal(row?.raindropId, rid);
+  assert.equal(row.url, a.url, "plan row carries the bookmark's url");
+  assert.equal(row.dateAdded, a.dateAdded, "plan row carries the bookmark's dateAdded");
+
+  const map = renumber();
+  const res = await eng.matchExisting.applyMatchExisting(plan.matched, {
+    liveRaindropIds: plan.raindropIds,
+  });
+  assert.equal(res.paired, 0, "a's old id now names b: nothing paired");
+  assert.equal(await eng.store.getRaindropId(a.id), null, "b not paired to a's raindrop");
+
+  const again = await eng.matchExisting.planMatchExisting();
+  await eng.matchExisting.applyMatchExisting(again.matched, { liveRaindropIds: again.raindropIds });
+  assert.equal(await eng.store.getRaindropId(map.get(a.id)), rid, "a re-matched at its new id");
+});
+
+test("Repair apply skips a matched row whose bookmark id was renumbered", async () => {
+  const { eng, a, rid, renumber } = await renumberAfterPlanSetup();
+  const plan = await eng.repairPairs.planRepairPairs();
+  assert.equal(plan.matched.find((m) => m.bookmarkId === a.id)?.raindropId, rid);
+
+  renumber();
+  const res = await eng.repairPairs.applyRepairPairs(plan);
+  assert.ok(res.ok);
+  assert.equal(res.pairs, 0);
+  assert.equal(await eng.store.getRaindropId(a.id), null, "b not paired to a's raindrop");
+});
+
+test("Repair apply drops a kept pair whose bookmark id was renumbered", async () => {
+  const { eng, a, rid, renumber } = await renumberAfterPlanSetup();
+  await eng.store.recordSynced(a.id, rid, { url: a.url, dateAdded: a.dateAdded });
+  const plan = await eng.repairPairs.planRepairPairs();
+  assert.equal(plan.keptPairs[a.id], rid, "dry-run keeps a's pair");
+
+  renumber();
+  const res = await eng.repairPairs.applyRepairPairs(plan);
+  assert.ok(res.ok);
+  assert.equal(await eng.store.getRaindropId(a.id), null, "pair not kept on b at a's old id");
+});
+
+test("mergeRepairPlan keeps post-plan pairs on ids outside plannedLive", async () => {
+  const { eng } = await setupEngine();
+  const plan = {
+    pairsSnapshot: { 10: "100" },
+    keptPairs: { 10: "100", 11: "101" },
+    matched: [{ bookmarkId: "12", raindropId: "102" }],
+  };
+  // 11 and 12 no longer name the planned bookmarks; 13 was paired after the plan.
+  const { byBookmark } = eng.repairPairs.mergeRepairPlan(
+    plan,
+    { 10: "100", 13: "103" },
+    new Set(["10", "11", "12", "13"]),
+    new Set(["10"])
+  );
+  assert.deepEqual(byBookmark, { 10: "100", 13: "103" });
+});
+
+test("mergeRepairPlan does not let a kept pair take a raindrop claimed after the plan", async () => {
+  const { eng } = await setupEngine();
+  const plan = {
+    pairsSnapshot: { 10: "100", 11: "101" },
+    keptPairs: { 10: "100", 11: "101" },
+    matched: [],
+  };
+  // After the dry-run, raindrop 101 was re-paired from bookmark 11 to bookmark 20.
+  const { byBookmark, result } = eng.repairPairs.mergeRepairPlan(
+    plan,
+    { 10: "100", 11: "101", 20: "101" },
+    new Set(["10", "11", "20"])
+  );
+  assert.deepEqual(byBookmark, { 10: "100", 20: "101" });
+  assert.equal(result.kept, 1);
 });
 
 test("Repair apply accepts a shrunk export as the new presence baseline", async () => {

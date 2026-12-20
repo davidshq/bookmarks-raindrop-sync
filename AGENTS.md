@@ -18,8 +18,15 @@ delete-propagation path then removed hundreds of Edge bookmarks.
 
 Bookmark ids are a cache, not a key. Any pairing between Edge and Raindrop must
 be recoverable from the URL (plus path) and must rebind by URL when an id is
-gone, instead of concluding that the user deleted the bookmark. A missing
-counterpart on either side is not evidence of intent to delete.
+gone, instead of concluding that the user deleted the bookmark.
+
+An id mismatch, a 404, an id-only lookup, or a single snapshot is never
+evidence of intent to delete. The only delete signals are the ones in
+`docs/sync-engine.md` ("Deletes need evidence"): on Edge, an `onRemoved` event
+carrying the node payload; on Raindrop, the id in Trash, or its absence from a
+complete export snapshot (absence deletes enabled, migration complete) that a
+later, independent export confirms. Even then, nothing is deleted while
+another live copy of the URL survives (the survival check).
 
 The same applies to folder ids. Any stored map keyed by a Chromium id
 (bookmark or folder: pairs, `folderCollections`, upload jobs) must also carry

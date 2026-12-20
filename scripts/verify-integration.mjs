@@ -30,6 +30,7 @@ import {
   pullNowSend,
   TEST_EDGE_CONTAINER_ID,
   bookmarks,
+  renumberBookmarks,
 } from "./lib/test-harness.mjs";
 import {
   TEST_ROOT_NAME,
@@ -478,6 +479,77 @@ async function scenarioPullNowWaitAndResume(eng, client, rootId) {
   console.log("  ✔ Pull now waited/resumed; seeded live raindrop pulled under test root");
 }
 
+/**
+ * Chromium reassigns every bookmark id when the Bookmarks checksum fails
+ * (AGENTS.md). Renumber with an offset so A lands on C's old id and B's pair
+ * points at what is now a folder, then fire the two events that used to go
+ * wrong, against live Raindrop and before any reconcile rebinds the pairs:
+ *  - delete A: must not delete C's raindrop (onRemoved looked up by id alone);
+ *  - edit B's URL: must update B's own raindrop in place, not fork a new one
+ *    (B is unpaired at its new id; reclaim by the old URL cannot find it).
+ * A's own raindrop is not asserted: its pair points at a folder, so the
+ * delete is skipped (the safe direction) until reconcile rebinds.
+ */
+async function scenarioRenumberedIds(eng, client, rootId) {
+  await beginScenario(eng, "Edge ids renumbered → no wrong delete, no fork");
+  const { store, sync } = eng;
+  const folder = await createIntegrationFolder("Renumber");
+  const made = [];
+  for (const name of ["a", "b", "c"]) {
+    made.push(
+      await chrome.bookmarks.create({
+        parentId: folder.id,
+        title: `Renumber ${name}`,
+        url: `https://example.com/ers-integration-renumber-${name}`,
+      })
+    );
+  }
+  for (const bm of made) await eng.queue.enqueue(bm.id, { dateAdded: bm.dateAdded });
+  await drainWithRetry(client, sync);
+  const [a, b, c] = made;
+  const ridOf = {};
+  for (const bm of made) {
+    ridOf[bm.id] = await store.getRaindropId(bm.id);
+    assert.ok(ridOf[bm.id], `${bm.title} paired after upload`);
+  }
+  const cBefore = await getRaindropInRoot(client, rootId, ridOf[c.id]);
+
+  // Depth-first order is container, folder, a, b, c: start at c.id − 2 so a
+  // takes c's old id and the folder takes b's.
+  const map = renumberBookmarks({ start: Number(c.id) - 2 });
+  assert.equal(map.get(a.id), c.id, "a now holds c's old id");
+  assert.equal(map.get(folder.id), b.id, "the folder now holds b's old id");
+  const aAt = map.get(a.id);
+  const bAt = map.get(b.id);
+
+  // 1. Delete a (Chromium's onRemoved payload carries the node).
+  const [aNode] = await chrome.bookmarks.getSubTree(aAt);
+  await chrome.bookmarks.remove(aAt);
+  await sync.handleBookmarkRemoved(aAt, { parentId: aNode.parentId, node: aNode });
+  await drainWithRetry(client, sync);
+  assert.ok(
+    await raindropAlive(client, ridOf[c.id]),
+    "deleting a must not delete c's raindrop (a holds c's old id)"
+  );
+  const cAfter = await getRaindropInRoot(client, rootId, ridOf[c.id]);
+  assert.equal(cAfter.link, cBefore.link, "c's raindrop keeps its link");
+  assert.equal(cAfter.title, cBefore.title, "c's raindrop keeps its title");
+  assert.equal(await store.hasTombstone(String(ridOf[c.id])), false, "c not tombstoned");
+
+  // 2. Edit b's URL at its new id.
+  const v2 = "https://example.com/ers-integration-renumber-b-v2";
+  bookmarks.get(bAt).url = v2;
+  await sync.handleBookmarkChanged(bAt, { url: v2 });
+  await drainWithRetry(client, sync);
+  assert.equal(await store.getRaindropId(bAt), ridOf[b.id], "b rebound to its own raindrop");
+  const bLive = await getRaindropInRoot(client, rootId, ridOf[b.id]);
+  assert.equal(bLive.link, v2, "b's raindrop updated in place");
+  const cFinal = await getRaindropInRoot(client, rootId, ridOf[c.id]);
+  assert.equal(cFinal.link, cBefore.link, "c still untouched");
+
+  console.log("  ✔ renumbered ids: no wrong delete, URL edit updated in place (no fork)");
+}
+
 /** Run each scenario, cleaning the test root after each and pausing between them. */
 async function runScenarios(eng, client, rootId, scenarios) {
   for (const [i, scenario] of scenarios.entries()) {
@@ -512,6 +584,7 @@ async function main() {
       scenarioEdgeFolderRename,
       scenarioRaindropPullUpdate,
       scenarioRaindropFolderRename,
+      scenarioRenumberedIds,
       scenarioPullNowWaitAndResume,
     ]);
   } finally {

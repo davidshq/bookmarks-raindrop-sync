@@ -4,7 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { setupEngine, edgeBookmark, edgeFolder, warmPresence } from "./helpers/engine.mjs";
-import { PRESENCE_STALE_MS } from "../src/lib/constants.js";
+import {
+  PRESENCE_STALE_MS,
+  RAINDROP_LIST_PER_PAGE,
+  SEARCH_FALLBACK_MAX_PAGES,
+} from "../src/lib/constants.js";
 
 test("invariant 2: plain create with an existing URL binds instead of forking", async () => {
   const { eng, mock, root } = await setupEngine();
@@ -82,12 +86,7 @@ test("stale snapshot that cannot be refreshed falls back to exactly one search",
   const { eng, mock, root, presence } = await setupEngine();
   const existing = mock._seedRich(root._id, { link: "https://stale.example/", title: "s" });
   await warmPresence(eng);
-  // Age the snapshot past PRESENCE_STALE_MS, then make the export unavailable.
-  const snap = await presence.loadPresence();
-  snap.at = Date.now() - PRESENCE_STALE_MS - 1000;
-  mock.exportRaindropsCsv = async () => {
-    throw new Error("export 503");
-  };
+  await forceSearchFallback(mock, presence);
   const bm = await edgeBookmark("1", "s", "https://stale.example/");
   const searches = mock._calls.searchRaindrops;
   const creates = mock._calls.createRaindrop;
@@ -96,6 +95,55 @@ test("stale snapshot that cannot be refreshed falls back to exactly one search",
   assert.equal(mock._calls.searchRaindrops, searches + 1, "one searchRaindrops");
   assert.equal(mock._calls.createRaindrop, creates, "search found it; no create");
   assert.equal(await eng.store.getRaindropId(bm.id), String(existing._id));
+});
+
+/** Age the warmed snapshot past PRESENCE_STALE_MS and make exports fail. */
+async function forceSearchFallback(mock, presence) {
+  const snap = await presence.loadPresence();
+  snap.at = Date.now() - PRESENCE_STALE_MS - 1000;
+  mock.exportRaindropsCsv = async () => {
+    throw new Error("export 503");
+  };
+}
+
+test("search fallback pages past the first 50 full-text hits to find the exact URL", async () => {
+  const { eng, mock, root, presence } = await setupEngine();
+  // Oldest, so newest-first search puts it on page 1 behind 60 near-misses.
+  const existing = mock._seedRich(root._id, { link: "https://deep.example/a", title: "a" });
+  for (let i = 0; i < 60; i++) {
+    mock._seedRich(root._id, { link: `https://deep.example/a${i}`, title: `near ${i}` });
+  }
+  await warmPresence(eng);
+  await forceSearchFallback(mock, presence);
+  const bm = await edgeBookmark("1", "a", "https://deep.example/a");
+  const searches = mock._calls.searchRaindrops;
+  const creates = mock._calls.createRaindrop;
+  await eng.queue.enqueue(bm.id);
+  await eng.sync.drain();
+  assert.equal(mock._calls.searchRaindrops - searches, 2, "read page 0 and page 1");
+  assert.equal(mock._calls.createRaindrop, creates, "found on page 1; no duplicate");
+  assert.equal(await eng.store.getRaindropId(bm.id), String(existing._id));
+});
+
+test("search fallback that hits its page cap without a match defers instead of creating", async () => {
+  const { eng, mock, root, presence } = await setupEngine();
+  const hits = SEARCH_FALLBACK_MAX_PAGES * RAINDROP_LIST_PER_PAGE + 1;
+  for (let i = 0; i < hits; i++) {
+    mock._seedRich(root._id, { link: `https://cap.example/x${i}`, title: `near ${i}` });
+  }
+  await warmPresence(eng);
+  await forceSearchFallback(mock, presence);
+  const bm = await edgeBookmark("1", "x", "https://cap.example/x");
+  const searches = mock._calls.searchRaindrops;
+  const creates = mock._calls.createRaindrop;
+  await eng.queue.enqueue(bm.id);
+  await eng.sync.drain();
+  assert.equal(mock._calls.searchRaindrops - searches, SEARCH_FALLBACK_MAX_PAGES, "stops at cap");
+  assert.equal(mock._calls.createRaindrop, creates, "no create on an inconclusive search");
+  const job = (await eng.queue.list()).find((j) => j.id === bm.id);
+  assert.ok(job, "job kept for retry");
+  assert.equal(job.attempts, 1, "deferred with backoff, like any failed job");
+  assert.ok(job.nextAttemptAt > Date.now(), "retry scheduled");
 });
 
 test("Import refreshes the snapshot once and every upload reclaims from it", async () => {

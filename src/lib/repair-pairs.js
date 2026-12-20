@@ -52,6 +52,7 @@ import {
   emptyPlan,
   fetchExportForPlan,
   inScopeBookmarks,
+  isPlannedBookmarkLive,
 } from "./match-existing.js";
 import { adoptExportCsv, acceptSuspectPresence, buildSnapshot, loadPresence } from "./presence.js";
 import { loadTreeIndex, treeIndexFromList } from "./tree-index.js";
@@ -72,7 +73,7 @@ import { computePairHealth } from "./pair-health.js";
  *   pruneBothDead: number,
  *   pruneEdgeDead: number,
  *   pruneRaindropDead: number,
- *   matched: { bookmarkId: string, raindropId: string, url?: string }[],
+ *   matched: { bookmarkId: string, raindropId: string, url?: string, dateAdded?: number|null }[],
  *   ambiguous: number,
  *   conflicts: number,
  *   edgeOnly: number,
@@ -168,7 +169,6 @@ export function planRepairFromInputs(
   const match = planMatchFromExport(csvText, edgeBookmarks, keptView, {
     liveBookmarkIds: Object.keys(kept),
   });
-  const urlByBid = new Map(edgeBookmarks.map((b) => [b.id, b.url]));
 
   const tombstonesAlive = Object.entries(tombstones || {})
     .filter(([rid]) => liveRids.has(String(rid)))
@@ -185,7 +185,7 @@ export function planRepairFromInputs(
     pruneBothDead,
     pruneEdgeDead,
     pruneRaindropDead,
-    matched: match.matched.map((m) => ({ ...m, url: urlByBid.get(m.bookmarkId) })),
+    matched: match.matched,
     ambiguous: match.ambiguous,
     conflicts: match.conflicts,
     edgeOnly: match.edgeOnly,
@@ -269,15 +269,19 @@ export async function applyRepairPairs(plan) {
       error: "Plan came from an empty export; refusing to apply.",
     };
   }
-  // Re-check liveness of the Edge side at apply time (tree may have changed).
+  // Re-check the Edge side at apply time: an id must still exist, and for a
+  // planned row it must still name the bookmark the dry-run saw.
   const treeIndex = await loadTreeIndex();
   const liveBids = new Set(treeIndex.byId.keys());
+  const plannedLive = plannedLiveBookmarkIds(plan, treeIndex, await queue.pendingUploadIds());
   const seed = { ...(plan.keptRecords || {}) };
   for (const row of plan.matched) {
-    if (!seed[String(row.raindropId)]) seed[String(row.raindropId)] = { url: row.url ?? null };
+    if (!seed[String(row.raindropId)]) {
+      seed[String(row.raindropId)] = { url: row.url ?? null, dateAdded: row.dateAdded ?? null };
+    }
   }
   const { pairCount, rebound } = await rewritePairs((current) => ({
-    ...mergeRepairPlan(plan, current, liveBids),
+    ...mergeRepairPlan(plan, current, liveBids, plannedLive),
     seed,
   }));
   const reboundTotal = rebound + (plan.edgeRebinds || 0) + (plan.raindropRebinds || 0);
@@ -311,19 +315,48 @@ export async function applyRepairPairs(plan) {
 }
 
 /**
+ * Planned bookmark ids (kept pairs and matched rows) whose live node is still
+ * the bookmark the dry-run planned for. A kept pair is checked against its
+ * planned record with the same rule the planner used, a matched row against
+ * its own url / dateAdded.
+ * @param {RepairPlan} plan
+ * @param {import("./tree-index.js").TreeIndex} treeIndex
+ * @param {Set<string>|Map<string, number|null>|null} [pendingBookmarkIds]
+ * @returns {Set<string>}
+ */
+export function plannedLiveBookmarkIds(plan, treeIndex, pendingBookmarkIds = null) {
+  const out = new Set();
+  const records = plan.keptRecords || {};
+  for (const [bid, rid] of Object.entries(plan.keptPairs || {})) {
+    const rec = records[String(rid)] || {};
+    if (isPairBookmarkLive(rec, treeIndex.byId.get(String(bid)), pendingBookmarkIds)) {
+      out.add(String(bid));
+    }
+  }
+  for (const row of plan.matched || []) {
+    const bid = String(row.bookmarkId);
+    if (isPlannedBookmarkLive(row, treeIndex.byId.get(bid))) out.add(bid);
+  }
+  return out;
+}
+
+/**
  * Pure merge for apply. `current` is byBookmark read under the pair lock;
  * `plan.pairsSnapshot` is byBookmark at dry-run time.
  *  - A bookmark whose mapping changed after the plan (new pair, re-pair, or
  *    removed pair) keeps its current state — the plan is stale for it.
  *  - Otherwise plan.keptPairs apply, then plan.matched rebinds fill gaps,
- *    never reusing a raindrop id already claimed.
- *  - Bookmarks no longer in the tree are dropped.
+ *    never reusing a raindrop id already claimed (kept pairs included).
+ *  - Bookmarks no longer in the tree are dropped, and planned rows whose id
+ *    is not in `plannedLive` (it now names another bookmark) are skipped.
  * @param {RepairPlan} plan
  * @param {Record<string, string>} current
- * @param {Set<string>} liveBids
+ * @param {Set<string>} liveBids every live bookmark id (for post-plan pairs)
+ * @param {Set<string>} [plannedLive] planned ids still naming the planned
+ *   bookmark; defaults to `liveBids` (id-only check)
  * @returns {{ byBookmark: Record<string, string>, result: { pairCount: number, rebound: number, kept: number } }}
  */
-export function mergeRepairPlan(plan, current, liveBids) {
+export function mergeRepairPlan(plan, current, liveBids, plannedLive = liveBids) {
   const snap = plan.pairsSnapshot || {};
   const norm = (v) => (v != null ? String(v) : null);
   const touched = new Set();
@@ -335,18 +368,21 @@ export function mergeRepairPlan(plan, current, liveBids) {
   for (const bid of touched) {
     if (current[bid] != null && liveBids.has(bid)) next[bid] = String(current[bid]);
   }
+  // Raindrop ids held by post-plan pairs win: rewritePairs keys by raindrop
+  // id, so a stale kept pair on the same id would overwrite the newer pair.
+  const claimed = new Set(Object.values(next));
   let kept = 0;
   for (const [bid, rid] of Object.entries(plan.keptPairs || {})) {
-    if (touched.has(bid) || !liveBids.has(String(bid))) continue;
+    if (touched.has(bid) || !plannedLive.has(String(bid)) || claimed.has(String(rid))) continue;
     next[String(bid)] = String(rid);
+    claimed.add(String(rid));
     kept++;
   }
-  const claimed = new Set(Object.values(next));
   let rebound = 0;
   for (const row of plan.matched || []) {
     const bid = String(row.bookmarkId);
     const rid = String(row.raindropId);
-    if (touched.has(bid) || !liveBids.has(bid) || next[bid] || claimed.has(rid)) continue;
+    if (touched.has(bid) || !plannedLive.has(bid) || next[bid] || claimed.has(rid)) continue;
     next[bid] = rid;
     claimed.add(rid);
     rebound++;
