@@ -228,6 +228,23 @@ budget is per **wake**, not per wall-clock minute (`wake-budget.js`):
 keeps waking every heartbeat. Pull now forces a cycle and waits out a
 rate-limit pause in the same click.
 
+The heartbeat alarm is created only when missing (`heartbeat.js`):
+`chrome.alarms.create` on an existing name restarts its period, and the worker
+is re-evaluated on every wake, so an unconditional create let a steady trickle
+of bookmark events starve reconcile.
+
+Jobs that are **waiting on data** rather than failing (a delete-edge with no
+later export yet, an upload whose URL search hit its page cap) throw
+`WaitForDataError` and are deferred `DATA_WAIT_DEFER_MS` without counting an
+attempt, so an export outage cannot dead-letter a safe delete.
+
+### Storage writers
+
+The Options page is a separate JS context from the service worker, and the
+store's mutex is in-process only. Options therefore sends every write
+(`setConfig`, `setOverrides`, allowlist) through `MSG.SAVE_SETTINGS`; the
+worker is the only writer.
+
 ### Status honesty
 
 Status distinguishes a real Raindrop pause (`rateLimitedUntil`) from a

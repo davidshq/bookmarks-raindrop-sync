@@ -78,6 +78,12 @@ export const MSG = {
   ALLOW_DELETES: "allowDeletes",
   /** Delete circuit breaker: drop queued delete jobs, keep pairs. */
   DISCARD_DELETES: "discardDeletes",
+  /**
+   * Options → worker: persist settings. Payload { config?, overrides?,
+   * allowlist? }. The worker is the only storage writer so its lock covers
+   * every read-modify-write (the Options page is a separate JS context).
+   */
+  SAVE_SETTINGS: "saveSettings",
 };
 
 /**
@@ -209,6 +215,12 @@ export const MAX_JOB_ATTEMPTS = 20;
 /** Soft cap on dead-letter entries retained in chrome.storage.local. */
 export const DEAD_LETTER_LIMIT = 200;
 export const RATE_LIMIT_FALLBACK_MS = 60 * 1000; // if no Retry-After header
+/**
+ * Retry delay for a job that is waiting on data, not failing: a survival
+ * check with no later export yet, or a URL search that hit its page cap.
+ * Such waits do not count toward MAX_JOB_ATTEMPTS (queue.WaitForDataError).
+ */
+export const DATA_WAIT_DEFER_MS = 60 * 1000;
 /** Fallback when chrome.storage.local.QUOTA_BYTES is unavailable (typical Chromium). */
 export const STORAGE_QUOTA_FALLBACK_BYTES = 10_485_760;
 /**

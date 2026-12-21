@@ -10,6 +10,7 @@
 
 import { ALARM_NAME, HEARTBEAT_MINUTES, KEY, MSG, SYNC_MODE } from "../lib/constants.js";
 import { computeAttention, shouldNotify } from "../lib/attention.js";
+import { ensureHeartbeat } from "../lib/heartbeat.js";
 import {
   tick,
   drain,
@@ -38,6 +39,9 @@ import {
   appendLog,
   getReconcileState,
   getConfig,
+  setConfig,
+  setOverrides,
+  setRaindropFolderAllowlist,
   healStoredConfig,
   getStorageUsage,
   getDeleteBreaker,
@@ -54,8 +58,11 @@ import {
 } from "../lib/queue-bulk-prompt.js";
 import { buildTrashSafePayload } from "../lib/trash-hygiene.js";
 
-function ensureHeartbeat() {
-  chrome.alarms.create(ALARM_NAME, { periodInMinutes: HEARTBEAT_MINUTES });
+/** Create the heartbeat only when missing: create() on an existing alarm resets its period. */
+function ensureHeartbeatAlarm() {
+  return ensureHeartbeat(chrome.alarms, ALARM_NAME, HEARTBEAT_MINUTES).catch((err) =>
+    logSwError("heartbeat alarm", err)
+  );
 }
 
 /**
@@ -168,10 +175,12 @@ chrome.notifications.onClicked.addListener((id) => {
   void chrome.runtime.openOptionsPage();
 });
 
-// Recreate the alarm whenever this worker starts — not only on install/startup.
+// Ensure the alarm whenever this worker starts — not only on install/startup
+// (alarms may not survive a browser restart). The guard leaves an existing
+// alarm untouched so a wake cannot push the next heartbeat out.
 // Heal stale bidirectional config here, not inside getConfig: a read that
 // writes can race an Options save and put the old token back.
-ensureHeartbeat();
+void ensureHeartbeatAlarm();
 void healStoredConfig();
 void refreshAttention();
 
@@ -181,7 +190,7 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 // Registered so Chromium wakes the worker at browser launch: evaluating this
-// file re-creates the heartbeat (alarms may not survive a restart) and
+// file ensures the heartbeat (alarms may not survive a restart) and
 // restores the attention badge (badge text is not persisted).
 chrome.runtime.onStartup.addListener(() => {});
 
@@ -281,6 +290,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           await resetDeleteBreaker();
           await appendLog("info", `Discarded ${dropped} queued delete job(s); pairs kept.`);
           sendResponse({ ok: true, dropped });
+          break;
+        }
+        case MSG.SAVE_SETTINGS: {
+          // Options sends its writes here so one JS context holds the storage
+          // lock; a direct write from the page could race a worker write.
+          if (msg.config && typeof msg.config === "object") await setConfig(msg.config);
+          if (msg.overrides && typeof msg.overrides === "object") {
+            await setOverrides(msg.overrides);
+          }
+          if (msg.allowlist && typeof msg.allowlist === "object") {
+            await setRaindropFolderAllowlist(msg.allowlist);
+          }
+          sendResponse({ ok: true, config: await getConfig() });
           break;
         }
         case MSG.REPAIR_PAIRS_PLAN: {

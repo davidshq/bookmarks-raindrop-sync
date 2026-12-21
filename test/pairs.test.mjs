@@ -452,9 +452,19 @@ test("a stored pair map that is not v2 is refused and left unchanged", async () 
   storage.set("pairs", structuredClone(legacy));
 
   await assert.rejects(eng.store.getPairs(), /not in the v2 format/);
-  await assert.rejects(eng.store.recordSynced("b3", "r3", { url: "https://z.example/" }), /not in the v2 format/);
-  await assert.rejects(eng.store.rewritePairRecords(() => ({})), /not in the v2 format/);
-  assert.deepEqual(storage.get("pairs"), legacy, "refusal must not convert or overwrite the stored map");
+  await assert.rejects(
+    eng.store.recordSynced("b3", "r3", { url: "https://z.example/" }),
+    /not in the v2 format/
+  );
+  await assert.rejects(
+    eng.store.rewritePairRecords(() => ({})),
+    /not in the v2 format/
+  );
+  assert.deepEqual(
+    storage.get("pairs"),
+    legacy,
+    "refusal must not convert or overwrite the stored map"
+  );
 
   // A v2 tag without records is also not the v2 format.
   storage.set("pairs", { v: 2 });

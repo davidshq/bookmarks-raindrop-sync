@@ -66,7 +66,7 @@ import {
   renamableFolder,
 } from "./bookmarks.js";
 import { resolvePolicy, isExcluded } from "./policy.js";
-import { isNotFoundError, AuthError, RateLimitError, RaindropError } from "./raindrop.js";
+import { isNotFoundError, AuthError, RateLimitError } from "./raindrop.js";
 import {
   ensureCollectionPath,
   findRootCollection,
@@ -226,7 +226,7 @@ async function tryReclaimRaindropByUrl(job, url, ctx) {
     }
   }
   if (!complete && !matching.length) {
-    throw new RaindropError(
+    throw new queue.WaitForDataError(
       `URL search had more than ${SEARCH_FALLBACK_MAX_PAGES * RAINDROP_LIST_PER_PAGE} hits ` +
         `and none matched; deferring create to avoid a duplicate: ${url}`
     );
@@ -1196,8 +1196,10 @@ async function processDeleteEdge(job, ctx) {
     afterSeq,
   });
   if (!isUsableForUrls(snapshot) || (afterSeq != null && (snapshot.seq || 0) <= afterSeq)) {
-    // Needs a fresh URL-indexed snapshot; defer rather than guess.
-    throw new Error(`Presence snapshot unavailable; local delete of ${label} deferred`);
+    // Needs a fresh URL-indexed snapshot; wait rather than guess (no attempt counted).
+    throw new queue.WaitForDataError(
+      `Presence snapshot unavailable; local delete of ${label} deferred`
+    );
   }
   if (snapshot.ids.has(rid)) {
     await appendLog("info", `Kept local bookmark ${label}: the raindrop is live again.`);

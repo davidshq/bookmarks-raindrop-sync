@@ -1,6 +1,8 @@
-// Options page logic. Reads/writes config and overrides directly (this is an
-// extension page with the same permissions), and messages the service worker
-// for backfill, reconcile, and status so work continues after the page closes.
+// Options page logic. Reads config and overrides directly (this is an
+// extension page with the same permissions) but sends every write through the
+// service worker (MSG.SAVE_SETTINGS) so one context holds the storage lock. It
+// also messages the worker for backfill, reconcile, and status so work
+// continues after the page closes.
 // Folder-policy edits are held in a draft until "Apply folder policies" so a
 // parent change cannot surprise-apply to children mid-edit.
 // The Folder policies list is a collapsible disclosure tree, not an ARIA tree:
@@ -18,11 +20,8 @@ import {
 } from "../lib/constants.js";
 import {
   getConfig,
-  setConfig,
   getOverrides,
-  setOverrides,
   getRaindropFolderAllowlist,
-  setRaindropFolderAllowlist,
   isRateLimited,
   formatReconcileSkipNotice,
 } from "../lib/store.js";
@@ -58,6 +57,21 @@ import {
 import { fmtDateTime, fmtTime, renderPendingCounts, runAction, setLine } from "../ui/actions.js";
 
 const $ = (id) => document.getElementById(id);
+
+/**
+ * Persist settings through the service worker. This page is a separate JS
+ * context, so a direct storage write here would bypass the worker's lock and
+ * could race a worker write to the same key (allowlist prune, roots migration).
+ * @param {{ config?: object, overrides?: object, allowlist?: object }} payload
+ */
+async function saveViaWorker(payload) {
+  const resp = await chrome.runtime.sendMessage({ type: MSG.SAVE_SETTINGS, ...payload });
+  if (!resp?.ok) throw new Error(resp?.error || "Save failed");
+  return resp;
+}
+const setConfig = (patch) => saveViaWorker({ config: patch });
+const setOverrides = (overrides) => saveViaWorker({ overrides });
+const setRaindropFolderAllowlist = (allowlist) => saveViaWorker({ allowlist });
 
 const TAB_IDS = ["status", "settings", "sync", "folders"];
 

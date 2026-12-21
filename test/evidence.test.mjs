@@ -118,7 +118,12 @@ test("Trash delete waits for a usable export, then runs (known issue: no Trash-o
   assert.ok(bookmarks.has(bm.id), "no survival check possible, so the bookmark stays");
   const [deferred] = await jobsOfKind(eng, "delete-edge");
   assert.ok(deferred, "job deferred, not dropped");
-  assert.ok(deferred.attempts >= 1, "counted as a retry");
+  assert.equal(
+    deferred.attempts,
+    0,
+    "waiting on data is not a failed attempt (never dead-letters)"
+  );
+  assert.ok(deferred.nextAttemptAt > Date.now(), "retry scheduled");
   assert.ok(
     (await eng.store.getLog()).some((l) => /Presence snapshot unavailable/.test(l.message)),
     "deferral is logged"

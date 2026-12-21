@@ -3,7 +3,7 @@
   "name": "Bookmarks ↔ Raindrop Sync",
   "version": "0.1.0",
   "description": "Sync Chromium browser bookmarks with Raindrop.io (one-way or bidirectional), captured as you create them.",
-  "permissions": ["bookmarks", "storage", "alarms", "notifications"],
+  "permissions": ["bookmarks", "storage", "unlimitedStorage", "alarms", "notifications"],
   "host_permissions": ["https://api.raindrop.io/*"],
   "icons": {
     "16": "icons/icon16.png",

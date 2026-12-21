@@ -142,7 +142,7 @@ test("search fallback that hits its page cap without a match defers instead of c
   assert.equal(mock._calls.createRaindrop, creates, "no create on an inconclusive search");
   const job = (await eng.queue.list()).find((j) => j.id === bm.id);
   assert.ok(job, "job kept for retry");
-  assert.equal(job.attempts, 1, "deferred with backoff, like any failed job");
+  assert.equal(job.attempts, 0, "an inconclusive search is a wait, not a failed attempt");
   assert.ok(job.nextAttemptAt > Date.now(), "retry scheduled");
 });
 

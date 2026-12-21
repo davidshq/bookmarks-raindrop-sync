@@ -180,6 +180,12 @@ async function drainLoop(budget) {
       client.throwIfShouldPause();
     } catch (err) {
       if (await handleClientError(err, { job })) return;
+      if (err instanceof queue.WaitForDataError) {
+        // Waiting on data, not failing: no attempt counted, never dead-lettered.
+        await queue.deferUntil(job.id, err.retryAt);
+        await appendLog("info", `Sync waiting (will retry): ${err.message}`);
+        continue;
+      }
       const result = await queue.defer(job.id, Date.now(), { lastError: err.message });
       if (result.action === "dead-lettered") {
         await appendLog(

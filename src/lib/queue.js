@@ -19,11 +19,29 @@ import {
   MAX_BACKOFF_MS,
   MAX_JOB_ATTEMPTS,
   DEAD_LETTER_LIMIT,
+  DATA_WAIT_DEFER_MS,
   JOB,
 } from "./constants.js";
 import { _read, _write, _writeMany } from "./store.js";
 import { withLock } from "./mutex.js";
 import { noteQueueDepthForBulkPrompt } from "./queue-bulk-prompt.js";
+
+/**
+ * A job processor throws this when the job cannot run yet for lack of data
+ * (no later presence export, an inconclusive URL search), not because it
+ * failed. Drain defers the job to `retryAt` without counting an attempt, so a
+ * long outage of the export endpoint cannot dead-letter a safe delete.
+ */
+export class WaitForDataError extends Error {
+  /**
+   * @param {string} message
+   * @param {number} [retryAt] epoch ms; defaults to DATA_WAIT_DEFER_MS from now
+   */
+  constructor(message, retryAt = Date.now() + DATA_WAIT_DEFER_MS) {
+    super(message);
+    this.retryAt = retryAt;
+  }
+}
 
 async function readQueue() {
   return _read(KEY.QUEUE, []);
