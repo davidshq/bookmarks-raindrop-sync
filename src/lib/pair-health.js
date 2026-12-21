@@ -105,27 +105,141 @@ export function computePairHealth({ records, treeIndex, snapshot = null, now = D
   };
 }
 
-/**
- * One-line Status summary. `now` re-ages the snapshot for display.
- * @param {PairHealth|null|undefined} h
- * @param {number} [now]
- * @returns {string|null}
- */
-export function formatPairHealth(h, now = Date.now()) {
-  if (!h) return null;
-  const n = (v) => (v == null ? "?" : String(v));
-  const age =
-    h.snapshotAt != null ? `${Math.max(0, Math.round((now - h.snapshotAt) / 60000))} min` : "none";
-  return (
-    `Pairs ${h.pairs}: ${n(h.liveLive)} live↔live, ${h.staleEdgeId} stale Edge id, ` +
-    `${n(h.staleRaindropId)} stale Raindrop id. ` +
-    `Edge-only URLs ${n(h.edgeOnlyUrls)}, Raindrop-only URLs ${n(h.raindropOnlyUrls)}. ` +
-    `Duplicate URL groups: Edge ${h.duplicateUrlGroupsEdge}, Raindrop ${n(h.duplicateUrlGroupsRaindrop)}. ` +
-    `Snapshot age ${age}${h.complete ? "" : " (incomplete)"}.`
-  );
+// User-facing names for each count. Engine terms: live↔live, stale Edge id,
+// stale Raindrop id.
+const PAIR_HEALTH_LABELS = Object.freeze({
+  liveLive: "Both sides present",
+  staleEdgeId: "Edge bookmark not found",
+  staleRaindropId: "Raindrop not found",
+  edgeOnlyUrls: "Only in Edge",
+  raindropOnlyUrls: "Only in Raindrop",
+  duplicateUrlGroupsEdge: "URLs saved more than once in Edge",
+  duplicateUrlGroupsRaindrop: "URLs saved more than once in Raindrop",
+});
+
+const PAIR_HEALTH_HELP = Object.freeze({
+  liveLive: "The Edge bookmark and its raindrop both exist.",
+  staleEdgeId:
+    "The link points at a bookmark id Edge no longer has, usually because Edge renumbered " +
+    "its ids. Repair finds the bookmark again by URL.",
+  staleRaindropId:
+    "The raindrop is not in the latest Raindrop export. Usually a Raindrop delete on its way " +
+    "to Edge. If it stays, check Delete settings.",
+  edgeOnlyUrls: "URLs in the synced folders with no raindrop.",
+  raindropOnlyUrls: "Raindrop URLs with no Edge bookmark.",
+});
+
+/** Minutes since the snapshot, or null when there is none. */
+function snapshotAgeMinutes(h, now) {
+  return h.snapshotAt != null ? Math.max(0, Math.round((now - h.snapshotAt) / 60000)) : null;
 }
 
-/** True when Status should offer Repair pairs. */
+/** "just now", "1 minute ago", "14 minutes ago", "3 hours ago". */
+function agoText(minutes) {
+  if (minutes < 1) return "just now";
+  if (minutes < 120) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  return `${Math.round(minutes / 60)} hours ago`;
+}
+
+/**
+ * @typedef {{
+ *   key: string, label: string, help: string|null,
+ *   value: number|null, attention: boolean,
+ * }} PairHealthRow
+ * `value` null means "needs an export" (unknown, not zero).
+ */
+
+/**
+ * View model for the Status "Bookmark links" table (no DOM, so it is testable).
+ * Bar segments partition `pairs` exactly; rows keep the real per-side counts,
+ * which can overlap when a pair is dead on both sides.
+ * @param {PairHealth|null|undefined} h
+ * @param {number} [now]
+ * @returns {{
+ *   headline: string,
+ *   groups: { title: string, rows: PairHealthRow[] }[],
+ *   segments: { key: "healthy"|"edgeGone"|"raindropGone"|"unknown", label: string, count: number }[],
+ *   footer: string,
+ * }|null}
+ */
+export function describePairHealth(h, now = Date.now()) {
+  if (!h) return null;
+  const L = PAIR_HEALTH_LABELS;
+  const row = (key, value, { attention = false } = {}) => ({
+    key,
+    label: L[key],
+    help: PAIR_HEALTH_HELP[key] ?? null,
+    value: value ?? null,
+    attention: attention && (value ?? 0) > 0,
+  });
+  const pairs = h.pairs.toLocaleString();
+  const headline =
+    h.liveLive == null
+      ? `${pairs} Edge bookmark${h.pairs === 1 ? " is" : "s are"} linked to raindrops.`
+      : `${h.liveLive.toLocaleString()} of ${pairs} links are healthy: the bookmark is in Edge and in Raindrop.`;
+
+  /** @type {{ key: any, label: string, count: number }[]} */
+  const segments =
+    h.liveLive == null
+      ? [
+          { key: "unknown", label: "Unknown until export", count: h.pairs - h.staleEdgeId },
+          { key: "edgeGone", label: L.staleEdgeId, count: h.staleEdgeId },
+        ]
+      : [
+          { key: "healthy", label: "Healthy", count: h.liveLive },
+          { key: "edgeGone", label: L.staleEdgeId, count: h.staleEdgeId },
+          {
+            key: "raindropGone",
+            label: "Raindrop not found (Edge present)",
+            count: Math.max(0, h.pairs - h.liveLive - h.staleEdgeId),
+          },
+        ];
+
+  const age = snapshotAgeMinutes(h, now);
+  const footer =
+    age == null
+      ? "No Raindrop export yet. Raindrop-side counts appear after the next Raindrop check."
+      : `Raindrop counts come from the export taken ${agoText(age)}` +
+        `${h.complete ? "" : " (incomplete)"}. Updated after each Raindrop check.`;
+
+  return {
+    headline,
+    groups: [
+      {
+        title: `Linked (${pairs})`,
+        rows: [
+          row("liveLive", h.liveLive),
+          row("staleEdgeId", h.staleEdgeId, { attention: true }),
+          // Not an alarm: a Raindrop delete in progress looks exactly like this.
+          row("staleRaindropId", h.staleRaindropId),
+        ],
+      },
+      {
+        title: "Not linked",
+        rows: [row("edgeOnlyUrls", h.edgeOnlyUrls), row("raindropOnlyUrls", h.raindropOnlyUrls)],
+      },
+      {
+        title: "Duplicates",
+        rows: [
+          row("duplicateUrlGroupsEdge", h.duplicateUrlGroupsEdge),
+          row("duplicateUrlGroupsRaindrop", h.duplicateUrlGroupsRaindrop),
+        ],
+      },
+    ],
+    segments: segments.filter((s) => s.count > 0),
+    footer,
+  };
+}
+
+/**
+ * True when Status should offer Repair pairs: only for Edge bookmarks that
+ * are not found (Edge renumbered its ids), which Repair rebinds by URL. A
+ * raindrop missing from the export is not a trigger: that is what a Raindrop
+ * delete looks like until a second export confirms it, and Repair would prune
+ * the pair, drop the queued delete and let the next sync re-upload the
+ * bookmark.
+ * @param {PairHealth|null|undefined} h
+ */
 export function pairHealthNeedsRepair(h) {
-  return !!h && (h.staleEdgeId > 0 || (h.staleRaindropId ?? 0) > 0);
+  return !!h && h.staleEdgeId > 0;
 }

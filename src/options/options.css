@@ -260,6 +260,256 @@ label.checkbox input {
   }
 }
 
+/* ---- Status panel ---- */
+
+#panel-status {
+  --ok-ink: #15803d;
+  --ok-bg: #f0fdf4;
+  --ok-line: #86efac;
+  --amber-ink: #b45309;
+  --amber-bg: #fffbeb;
+  --amber-line: #fcd34d;
+  --bar-healthy: #16a34a;
+  --bar-edge-gone: #dc2626;
+  --bar-raindrop-gone: #f59e0b;
+  --bar-unknown: #cbd5e1;
+}
+#panel-status > h3:first-of-type {
+  margin-top: 0;
+}
+
+/* Summary: one-sentence verdict. Tone sets the colours. */
+.summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  margin-bottom: 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--secondary-bg);
+}
+.summary-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.summary-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.summary-text strong {
+  font-size: 15px;
+}
+.summary-text .hint:empty {
+  display: none;
+}
+.summary.tone-ok {
+  border-color: var(--ok-line);
+  background: var(--ok-bg);
+}
+.summary.tone-ok .summary-dot {
+  background: var(--ok-ink);
+}
+.summary.tone-warn {
+  border-color: var(--amber-line);
+  background: var(--amber-bg);
+}
+.summary.tone-warn .summary-dot {
+  background: var(--amber-ink);
+}
+
+/* Queue tiles */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.tile {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.tile-label,
+.tile-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+.tile-value {
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.tile-value-time {
+  font-size: 16px;
+  padding: 3px 0 2px;
+}
+#deadLetterRow,
+#reconcileSkipLine,
+#wakeThrottleLine {
+  margin-top: 10px;
+}
+@media (max-width: 640px) {
+  .tiles {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Bookmark links (pair health) */
+.pair-headline {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+.pair-bar {
+  display: flex;
+  height: 10px;
+  margin: 0 0 6px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--secondary-bg);
+}
+.pair-bar > i {
+  display: block;
+  min-width: 3px;
+}
+.pair-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pair-legend > span::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: var(--swatch);
+}
+.seg-healthy {
+  --swatch: var(--bar-healthy);
+  background: var(--bar-healthy);
+}
+.seg-edgeGone {
+  --swatch: var(--bar-edge-gone);
+  background: var(--bar-edge-gone);
+}
+.seg-raindropGone {
+  --swatch: var(--bar-raindrop-gone);
+  background: var(--bar-raindrop-gone);
+}
+.seg-unknown {
+  --swatch: var(--bar-unknown);
+  background: var(--bar-unknown);
+}
+.pair-legend > span {
+  background: none;
+}
+.pair-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.pair-table th,
+.pair-table td {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  vertical-align: top;
+  text-align: left;
+  font-weight: 400;
+}
+.pair-table th[scope="row"] strong {
+  font-weight: 600;
+}
+.pair-table .row-help {
+  display: block;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.pair-table td.count {
+  width: 110px;
+  padding-right: 4px;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pair-table td.count.unknown {
+  color: var(--muted);
+  font-weight: 400;
+}
+.pair-table tr.attention td.count {
+  color: var(--warn-ink);
+}
+.pair-table tr.group th {
+  padding: 14px 0 2px;
+  border-top: none;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pair-table tbody:first-child tr.group th {
+  padding-top: 0;
+}
+#pairHealthFooter {
+  margin: 10px 0 0;
+}
+.delete-settings {
+  margin-top: 14px;
+}
+.delete-settings summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+.delete-settings label.checkbox {
+  margin: 10px 0 8px;
+}
+.delete-settings .field-help {
+  margin: 0 0 4px;
+}
+
+/* Raindrop Trash card */
+.card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.card-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.card-text p {
+  margin: 0;
+  font-weight: 600;
+}
+.card-text span {
+  font-size: 13px;
+}
+.card-text span:empty {
+  display: none;
+}
+.card.tone-ok {
+  border-color: var(--ok-line);
+  background: var(--ok-bg);
+}
+.card.tone-warn {
+  border-color: var(--amber-line);
+  background: var(--amber-bg);
+}
+
 .banner {
   padding: 10px 12px;
   margin-bottom: 12px;

@@ -58,9 +58,9 @@ The positive signal for Edge→Raindrop SHALL be a `chrome.bookmarks.onRemoved` 
 - **THEN** no `delete-raindrop` job is enqueued
 - **AND** the pair remains for the stale-Edge-id rebind pass
 
-### Requirement: Migration and incomplete state block deletes
-While `migrationPartial` is set or no complete snapshot exists, absence-based deletes SHALL NOT execute. Trash-signal and ledger-signal deletes SHALL still require their survival checks and SHALL run.
+### Requirement: Incomplete snapshot state blocks absence deletes
+While no complete snapshot exists, absence-based deletes SHALL NOT execute. Trash-signal and ledger-signal deletes SHALL still require their survival checks and SHALL run.
 
-#### Scenario: Partial migration holds absence deletes
-- **WHEN** migration completed from the tree only
+#### Scenario: No complete snapshot holds absence deletes
+- **WHEN** no complete export snapshot has been obtained
 - **THEN** reconcile finish enqueues no absence-based `delete-edge` until a complete snapshot is obtained

@@ -50,10 +50,12 @@ export async function runAction({ statusEl, button, pending, send, ok, fail }) {
  * @param {{ pending?: number, pendingByDirection?: object }} resp
  * @param {HTMLElement} pendingEl
  * @param {HTMLElement} dirEl
+ * @param {{ bare?: boolean }} [opts] bare: no leading space or brackets (own line)
  */
-export function renderPendingCounts(resp, pendingEl, dirEl) {
+export function renderPendingCounts(resp, pendingEl, dirEl, { bare = false } = {}) {
   const pending = resp.pending ?? 0;
   pendingEl.textContent = pending;
   const dirs = resp.pendingByDirection;
-  dirEl.textContent = dirs && pending > 0 ? ` (${formatPendingByDirection(dirs)})` : "";
+  const text = dirs && pending > 0 ? formatPendingByDirection(dirs) : "";
+  dirEl.textContent = text && !bare ? ` (${text})` : text;
 }

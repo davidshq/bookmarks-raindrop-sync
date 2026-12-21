@@ -2,6 +2,9 @@
 // No DOM and no chrome.* calls, so Vitest can cover the wording and precedence.
 
 import { formatLastThrottleNotice } from "./wake-budget.js";
+import { SYNC_MODE } from "./constants.js";
+import { pairHealthNeedsRepair } from "./pair-health.js";
+import { BULK_PROMPT_NEEDS_CHOICE } from "./queue-bulk-prompt.js";
 
 /**
  * Local time of day for a timestamp, or `fallback` when there is none.
@@ -124,4 +127,149 @@ export function repairPlanIsNoop(plan) {
     plan.tombstonesAlive.length === 0 &&
     !plan.presenceShrink
   );
+}
+
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/**
+ * True while a Status banner asks the user to act: the halt banner, a tripped
+ * delete breaker, or the bulk-queue choice. The summary stands aside then.
+ * @param {Record<string, any>|null|undefined} resp GET_STATUS reply
+ * @param {number} [now]
+ */
+export function actingBannerShowing(resp, now = Date.now()) {
+  return (
+    !!formatHaltBanner(resp?.status, { now }) ||
+    !!resp?.deleteBreaker?.tripped ||
+    resp?.bulkPrompt?.status === BULK_PROMPT_NEEDS_CHOICE
+  );
+}
+
+/**
+ * Why Repair must wait even though Edge ids are stale, or null when nothing
+ * blocks it. Repair prunes every pair whose raindrop is missing from the
+ * export and drops every queued delete job, so it waits until no raindrop is
+ * missing (a delete awaiting its confirming export or Trash enroll) and the
+ * queue is empty. Otherwise the next sync would re-upload a deleted bookmark.
+ * @param {Record<string, any>|null|undefined} resp GET_STATUS reply
+ * @returns {"no_export"|"raindrop_deletes"|"queue"|null}
+ */
+export function repairBlocker(resp) {
+  const missing = resp?.pairHealth?.staleRaindropId;
+  if (missing == null) return "no_export";
+  if (missing > 0) return "raindrop_deletes";
+  if ((resp.pending ?? 0) > 0) return "queue";
+  return null;
+}
+
+/**
+ * True when Status may offer Repair pairs: bidirectional, Edge ids stale,
+ * no raindrop missing from the export, and an empty queue (`repairBlocker`).
+ * Conservative on purpose: Manual Sync still offers Repair.
+ * @param {Record<string, any>|null|undefined} resp GET_STATUS reply
+ */
+export function canOfferRepair(resp) {
+  return (
+    resp?.syncMode === SYNC_MODE.BIDIRECTIONAL &&
+    pairHealthNeedsRepair(resp.pairHealth) &&
+    repairBlocker(resp) === null
+  );
+}
+
+const REPAIR_WAIT_TEXT = {
+  no_export: "Repair is offered after the next Raindrop check.",
+  raindrop_deletes:
+    "Repair is offered once no raindrop is missing from the export (usually deletes on " +
+    "their way to Edge). If it stays, check Delete settings, or run Repair from Manual Sync " +
+    "after reviewing its dry run.",
+  queue: "Repair is offered once the queue is empty.",
+};
+
+/**
+ * One-sentence verdict at the top of Options → Status: does the user need to
+ * act? Precedence: failed jobs > changes waiting > Repair held for Raindrop
+ * deletes > stale Edge ids > no export yet (bidirectional) > in sync. Waiting
+ * states come before Repair because Repair is held until they clear
+ * (`repairBlocker`). Returns null
+ * while an acting banner is showing (`actingBannerShowing`): the banner is
+ * the verdict then and holds the buttons, so the two never disagree.
+ * @param {{
+ *   pending?: number,
+ *   deadLetter?: number,
+ *   syncMode?: string,
+ *   status?: Record<string, any>,
+ *   deleteBreaker?: { tripped?: boolean },
+ *   bulkPrompt?: { status?: string },
+ *   pairHealth?: import("./pair-health.js").PairHealth|null,
+ * }|null|undefined} resp GET_STATUS reply
+ * @param {{ now?: number }} [opts]
+ * @returns {{
+ *   tone: "ok"|"warn"|"neutral",
+ *   title: string,
+ *   detail: string,
+ *   action: "retry"|"repair"|"check"|null,
+ * }|null}
+ */
+export function statusSummary(resp, { now = Date.now() } = {}) {
+  if (!resp || actingBannerShowing(resp, now)) return null;
+  const failed = resp.deadLetter ?? 0;
+  const pending = resp.pending ?? 0;
+  const bi = resp.syncMode === SYNC_MODE.BIDIRECTIONAL;
+  const h = bi ? resp.pairHealth : null;
+
+  if (failed > 0) {
+    return {
+      tone: "warn",
+      title: `${plural(failed, "change")} failed to sync`,
+      detail: "They gave up after repeated errors. Retry puts them back in the queue.",
+      action: "retry",
+    };
+  }
+  const repairLater = h && pairHealthNeedsRepair(h) ? repairBlocker(resp) : null;
+  const laterText = (n, { also = true } = {}) =>
+    `${plural(n, "link")}${also ? " also" : ""} need${n === 1 ? "s" : ""} repair. ` +
+    REPAIR_WAIT_TEXT[repairLater];
+  if (pending > 0) {
+    return {
+      tone: "neutral",
+      title: `Syncing ${plural(pending, "change")}`,
+      detail: repairLater
+        ? laterText(h.staleEdgeId)
+        : "Nothing for you to do; the queue drains in the background.",
+      action: null,
+    };
+  }
+  if (repairLater === "raindrop_deletes") {
+    return {
+      tone: "neutral",
+      title: "Repair is waiting on missing raindrops",
+      detail: laterText(h.staleEdgeId, { also: false }),
+      action: null,
+    };
+  }
+  if (canOfferRepair(resp)) {
+    const n = h.staleEdgeId;
+    return {
+      tone: "warn",
+      title: `${plural(n, "link")} need${n === 1 ? "s" : ""} repair`,
+      detail:
+        `${n === 1 ? "Its Edge bookmark id is" : "Their Edge bookmark ids are"} gone, usually ` +
+        "after Edge renumbered. Repair finds them again by URL; it shows a dry run first.",
+      action: "repair",
+    };
+  }
+  if (bi && h?.snapshotAt == null) {
+    return {
+      tone: "neutral",
+      title: "Waiting for the first Raindrop export",
+      detail: "Some counts below appear after the next Raindrop check.",
+      action: "check",
+    };
+  }
+  return {
+    tone: "ok",
+    title: "Everything is in sync",
+    detail: "Nothing for you to do.",
+    action: null,
+  };
 }

@@ -169,8 +169,18 @@ deletes may still be finishing (apply debt, shown as Raindrop→Edge pending).
 ## Pair health and Repair
 
 Status computes, from the snapshot and the tree with no extra requests:
-live↔live pairs, stale Edge ids, stale Raindrop ids, Edge-only and
-Raindrop-only URLs, and duplicate-URL groups (`pair-health.js`).
+pairs with both sides present (live↔live), Edge bookmark not found (stale
+Edge id), Raindrop not found (stale Raindrop id), URLs only in Edge or only
+in Raindrop, and URLs saved more than once per side (`pair-health.js`).
+Options → Status shows them as a grouped table under "Bookmark links" with
+the plain names, a proportion bar and the export age. A count that needs
+an export reads "needs export", never 0. The summary line at the top of
+Status offers Repair only for Edge bookmarks not found, and only while no
+raindrop is missing from the export and the queue is empty: Repair prunes
+raindrop-missing pairs and drops queued deletes, so either would undo a
+delete in progress. Manual Sync still offers Repair. A raindrop missing
+from the export is usually a Raindrop delete awaiting its confirming export,
+and Repair would drop that delete, so it is never prompted.
 
 **Repair pairs** runs the same rebind pass as reconcile, re-pairs by URL
 against a fresh export, clears tombstones for live raindrops, drops queued

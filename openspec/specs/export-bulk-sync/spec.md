@@ -7,16 +7,17 @@ Provide a guided bulk lane that uses Raindrop `export.csv` as a snapshot URL↔i
 ## Requirements
 
 ### Requirement: Bulk lane uses Raindrop export as a snapshot oracle
-The extension SHALL provide a bulk lane that fetches Raindrop `export.csv` (collection `0` = all except Trash) to obtain raindrop id and url presence. The bulk lane SHALL NOT replace the live heartbeat reconcile path. The bulk lane SHALL treat export as lacking collection path and MUST NOT claim folder placement from CSV alone.
+The extension SHALL fetch Raindrop `export.csv` (collection `0` = all except Trash) to obtain raindrop id and url presence, and SHALL share that snapshot between the bulk Match lane and the engine's presence-snapshot capability. The export SHALL be treated as lacking collection path and MUST NOT be used to claim folder placement.
 
 #### Scenario: Export fetch for Match
 - **WHEN** the user proceeds with Match existing from Raindrop export
-- **THEN** the extension requests Raindrop export CSV once for presence
+- **THEN** the extension refreshes the presence snapshot with one export request
 - **AND** builds a URL→raindropId index from the CSV id and url columns
 
-#### Scenario: Heartbeat unchanged
-- **WHEN** the extension runs its normal heartbeat drain/reconcile
-- **THEN** it does not download export CSV as part of that heartbeat
+#### Scenario: Heartbeat refreshes presence on cadence
+- **WHEN** the extension runs its normal heartbeat reconcile
+- **AND** the presence snapshot is at least the reconcile interval old
+- **THEN** it refreshes the snapshot with one export request, and otherwise reuses the existing snapshot
 
 ### Requirement: Local heuristics detect bulk candidates
 The extension SHALL evaluate local heuristics (browser bookmarks, pair map, folder policy) before Options starts Import or Pull to decide whether to suggest Match existing. Heuristics SHALL NOT require downloading export.csv. Import SHALL be treated as a bulk candidate when the count of bookmarks that would be queued is at or above **200**, or when scanned Edge URL count (`edgeScanned`, including excluded) is at or above **100** and pair coverage is below **0.3**. Pair coverage SHALL be `paired / (unpaired + paired)` over **in-scope** (non-excluded) URLs from the same walk as Import enqueue — not `paired / edgeScanned`. Pull SHALL be treated as a bulk candidate in bidirectional mode when `edgeScanned` ≥ **100** and pair coverage &lt; **0.3** (not the unpaired Import threshold alone).

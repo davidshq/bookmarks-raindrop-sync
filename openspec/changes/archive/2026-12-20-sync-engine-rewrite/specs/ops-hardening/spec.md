@@ -14,12 +14,16 @@ Options → Manual Sync SHALL offer **Repair pairs**: a dry-run that refreshes t
 ## ADDED Requirements
 
 ### Requirement: Pair health in Status
-After each completed reconcile finish and after Repair pairs, the engine SHALL compute from the pair records, the Edge tree and the presence snapshot: live↔live pairs, pairs with a stale Edge id, pairs with a stale Raindrop id, Edge-only URLs under the mirror, Raindrop-only URLs, duplicate-URL groups on each side, and snapshot age and completeness. Options → Status SHALL display these counts from the stored result without fetching the export itself and SHALL offer a **Repair pairs** shortcut when any stale-id count is non-zero.
+After each completed reconcile finish and after Repair pairs, the engine SHALL compute from the pair records, the Edge tree and the presence snapshot: live↔live pairs, pairs with a stale Edge id, pairs with a stale Raindrop id, Edge-only URLs under the mirror, Raindrop-only URLs, duplicate-URL groups on each side, and snapshot age and completeness. Options → Status SHALL display these counts from the stored result without fetching the export itself and SHALL offer a **Repair pairs** shortcut when the stale-Edge-id count is non-zero. A stale Raindrop id alone SHALL NOT prompt Repair, since a Raindrop delete awaiting confirmation looks the same and Repair would drop that delete.
 
 #### Scenario: Health shown after reconcile
 - **WHEN** a reconcile finish completes with a complete snapshot
 - **THEN** Status shows the pair-health counts and the snapshot age
 
 #### Scenario: Stale pairs prompt repair
-- **WHEN** the stale-Edge-id or stale-Raindrop-id count is greater than zero
+- **WHEN** the stale-Edge-id count is greater than zero
 - **THEN** Status shows a Repair pairs action next to the counts
+
+#### Scenario: Stale Raindrop id alone does not prompt repair
+- **WHEN** only the stale-Raindrop-id count is greater than zero
+- **THEN** Status shows the count without a Repair pairs action

@@ -27,7 +27,7 @@ import {
   formatReconcileSkipNotice,
 } from "../lib/store.js";
 import { formatLastThrottleNotice } from "../lib/wake-budget.js";
-import { formatPairHealth, pairHealthNeedsRepair } from "../lib/pair-health.js";
+import { describePairHealth } from "../lib/pair-health.js";
 import { countArchiveEntries, exportArchiveEntries, clearArchive } from "../lib/log-archive.js";
 import { getTree, mirrorPathExists, getTopRoots } from "../lib/bookmarks.js";
 import {
@@ -52,6 +52,8 @@ import {
   formatRepairPlanSummary,
   rateLimitedMessage,
   repairPlanIsNoop,
+  canOfferRepair,
+  statusSummary,
 } from "../lib/status-format.js";
 import { fmtDateTime, fmtTime, renderPendingCounts, runAction, setLine } from "../ui/actions.js";
 
@@ -286,7 +288,7 @@ async function refreshStatus() {
   }
   if (!resp?.ok) return;
 
-  renderPendingCounts(resp, $("pending"), $("pendingByDirection"));
+  renderPendingCounts(resp, $("pending"), $("pendingByDirection"), { bare: true });
   const deadCount = resp.deadLetter ?? 0;
   $("deadLetter").textContent = String(deadCount);
   $("deadLetterRow").classList.toggle("hidden", deadCount === 0);
@@ -304,7 +306,7 @@ async function refreshStatus() {
     $("storageUsage").textContent = "—";
   }
 
-  $("lastActivity").textContent = fmtDateTime(resp.status?.lastActivityAt);
+  renderLastActivity(resp.status?.lastActivityAt);
   $("lastPush").textContent = fmtDateTime(resp.status?.lastPushAt);
   $("lastReconcile").textContent = fmtDateTime(resp.reconcile?.lastRunAt);
   if (resp.reconcile?.lastError) {
@@ -325,9 +327,14 @@ async function refreshStatus() {
   const trashSafe = resp.syncMode === SYNC_MODE.BIDIRECTIONAL ? resp.trashSafe : null;
   $("trashSafeRow").classList.toggle("hidden", !trashSafe);
   $("trashSafeLine").textContent = trashSafe?.notice ?? "";
+  $("trashCard").className = `card ${TRASH_TONE[trashSafe?.state] ?? ""}`;
+  $("trashCheckedAt").textContent = trashSafe?.trashHygieneAt
+    ? `Last checked ${fmtDateTime(trashSafe.trashHygieneAt)}.`
+    : "";
   if (!trashSafe && checkTrashStatus) checkTrashStatus.textContent = "";
 
   setLine($("haltBanner"), formatHaltBanner(resp.status));
+  renderSummary(statusSummary(resp));
 
   renderBulkQueueBanner(resp);
   renderDeleteBreaker(resp);
@@ -690,9 +697,59 @@ async function runRepairPairsUi(out) {
   refreshStatus();
 }
 
+/** Trash card tone per trash-safe state (unknown stays neutral). */
+const TRASH_TONE = { safe: "tone-ok", waiting: "tone-warn", partial: "tone-warn" };
+
+/** Last activity tile: time on the value line, "today" or the date below it. */
+function renderLastActivity(ms) {
+  $("lastActivity").textContent = fmtTime(ms);
+  let sub = "";
+  if (ms) {
+    const d = new Date(ms);
+    sub = d.toDateString() === new Date().toDateString() ? "today" : d.toLocaleDateString();
+  }
+  $("lastActivityDate").textContent = sub;
+}
+
+const SUMMARY_ACTION_LABEL = {
+  retry: "Retry failed",
+  repair: "Repair links",
+  check: "Open Manual Sync",
+};
+/** Action of the summary currently shown, read by its button's click handler. */
+let summaryAction = null;
+
+/**
+ * One-sentence verdict at the top of Status (`statusSummary`). Hidden while a
+ * halt banner shows; the banner is the verdict then.
+ * @param {ReturnType<typeof statusSummary>} summary
+ */
+function renderSummary(summary) {
+  const box = $("statusSummary");
+  box.classList.toggle("hidden", !summary);
+  if (!summary) return;
+  box.className = `summary tone-${summary.tone}`;
+  $("statusSummaryTitle").textContent = summary.title;
+  $("statusSummaryDetail").textContent = summary.detail;
+  const btn = $("statusSummaryAction");
+  // The status line keeps its text (e.g. a Repair result) until the next click.
+  summaryAction = summary.action;
+  btn.classList.toggle("hidden", !summary.action);
+  btn.textContent = SUMMARY_ACTION_LABEL[summary.action] ?? "";
+}
+
+/** Text node, or a muted "needs export" for an unknown (null) count. */
+function countCell(value) {
+  const td = document.createElement("td");
+  td.className = value == null ? "count unknown" : "count";
+  td.textContent = value == null ? "needs export" : value.toLocaleString();
+  return td;
+}
+
 /**
  * Pair health from the worker's last completed check (never fetches the
- * export here). Repair shortcut appears when any stale-id count is non-zero.
+ * export here), as the grouped "Bookmark links" table from
+ * `describePairHealth`. Built with textContent only.
  */
 function renderPairHealth(resp) {
   const row = $("pairHealthRow");
@@ -700,10 +757,71 @@ function renderPairHealth(resp) {
   const bi = resp.syncMode === SYNC_MODE.BIDIRECTIONAL;
   row.classList.toggle("hidden", !bi);
   if (!bi) return;
-  $("pairHealthLine").textContent =
-    formatPairHealth(resp.pairHealth) ??
-    "Pair health appears after the next completed Raindrop check.";
-  $("pairHealthRepair").classList.toggle("hidden", !pairHealthNeedsRepair(resp.pairHealth));
+  const view = describePairHealth(resp.pairHealth);
+  const bar = $("pairHealthBar");
+  const legend = $("pairHealthLegend");
+  const table = $("pairHealthTable");
+  for (const el of [bar, legend, table]) el.classList.toggle("hidden", !view);
+  // Held while anything is queued: Repair drops queued deletes (canOfferRepair).
+  $("pairHealthActions").classList.toggle("hidden", !canOfferRepair(resp));
+  if (!view) {
+    $("pairHealthHeadline").textContent =
+      "Link counts appear after the next completed Raindrop check.";
+    $("pairHealthFooter").textContent = "";
+    return;
+  }
+  $("pairHealthHeadline").textContent = view.headline;
+  $("pairHealthFooter").textContent = view.footer;
+
+  bar.replaceChildren(
+    ...view.segments.map((seg) => {
+      const i = document.createElement("i");
+      i.className = `seg-${seg.key}`;
+      i.style.flex = String(seg.count);
+      i.title = `${seg.label}: ${seg.count.toLocaleString()}`;
+      return i;
+    })
+  );
+  legend.replaceChildren(
+    ...view.segments.map((seg) => {
+      const span = document.createElement("span");
+      span.className = `seg-${seg.key}`;
+      span.textContent = seg.label;
+      return span;
+    })
+  );
+
+  const caption = table.querySelector("caption");
+  const bodies = view.groups.map((group) => {
+    const tbody = document.createElement("tbody");
+    const head = document.createElement("tr");
+    head.className = "group";
+    const th = document.createElement("th");
+    th.colSpan = 2;
+    th.scope = "rowgroup";
+    th.textContent = group.title;
+    head.append(th);
+    tbody.append(head);
+    for (const r of group.rows) {
+      const tr = document.createElement("tr");
+      if (r.attention) tr.className = "attention";
+      const label = document.createElement("th");
+      label.scope = "row";
+      const strong = document.createElement("strong");
+      strong.textContent = r.label;
+      label.append(strong);
+      if (r.help) {
+        const help = document.createElement("span");
+        help.className = "row-help";
+        help.textContent = r.help;
+        label.append(help);
+      }
+      tr.append(label, countCell(r.value));
+      tbody.append(tr);
+    }
+    return tbody;
+  });
+  table.replaceChildren(caption, ...bodies);
 }
 
 function renderDeleteBreaker(resp) {
@@ -1345,9 +1463,15 @@ $("pairHealthRepair").addEventListener(
   "click",
   () => void runRepairPairsUi($("pairHealthRepairStatus"))
 );
+$("statusSummaryAction").addEventListener("click", () => {
+  $("statusSummaryActionStatus").textContent = "";
+  if (summaryAction === "repair") void runRepairPairsUi($("statusSummaryActionStatus"));
+  else if (summaryAction === "retry") $("retryDeadLetter").click();
+  else if (summaryAction === "check") showTab("sync");
+});
 $("presenceDeletesEnabled").addEventListener("change", async (e) => {
   await setConfig({ presenceDeletesEnabled: e.target.checked });
-  $("pairHealthRepairStatus").textContent = e.target.checked
+  $("presenceDeletesStatus").textContent = e.target.checked
     ? "Absence-based deletes on."
     : "Absence-based deletes off; Trash-listed deletes still run.";
 });
@@ -1404,7 +1528,7 @@ $("retryDeadLetter").addEventListener("click", async () => {
   refreshStatus();
 });
 $("clearDeadLetter").addEventListener("click", async () => {
-  if (!confirm("Clear all dead-lettered jobs? They will not be retried.")) return;
+  if (!confirm("Clear all failed jobs? They will not be retried.")) return;
   await runAction({
     statusEl: $("deadLetterStatus"),
     button: $("clearDeadLetter"),

@@ -438,3 +438,26 @@ test("bulk-import prompt counts upload and pull-create jobs, not deletes or upda
     "pull-create spike arms prompt"
   );
 });
+
+test("fresh install starts with an empty v2 pair map", async () => {
+  const { eng } = await setupEngine();
+  storage.delete("pairs");
+  assert.deepEqual(await eng.store.getStoredPairs(), { v: 2, records: {} });
+});
+
+test("a stored pair map that is not v2 is refused and left unchanged", async () => {
+  const { eng } = await setupEngine();
+  // v1-era shape: bookmark id → raindrop id, no `v`, no records.
+  const legacy = { b1: "r1", b2: "r2" };
+  storage.set("pairs", structuredClone(legacy));
+
+  await assert.rejects(eng.store.getPairs(), /not in the v2 format/);
+  await assert.rejects(eng.store.recordSynced("b3", "r3", { url: "https://z.example/" }), /not in the v2 format/);
+  await assert.rejects(eng.store.rewritePairRecords(() => ({})), /not in the v2 format/);
+  assert.deepEqual(storage.get("pairs"), legacy, "refusal must not convert or overwrite the stored map");
+
+  // A v2 tag without records is also not the v2 format.
+  storage.set("pairs", { v: 2 });
+  await assert.rejects(eng.store.getStoredPairs(), /not in the v2 format/);
+  assert.deepEqual(storage.get("pairs"), { v: 2 });
+});

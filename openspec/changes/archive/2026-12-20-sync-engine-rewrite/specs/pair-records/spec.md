@@ -44,18 +44,14 @@ When a pair's `raindropId` is absent from a complete presence snapshot, the engi
 - **THEN** the pair is handed to delete-evidence as a candidate
 - **AND** no delete is enqueued by the rebind pass itself
 
-### Requirement: One-time pair migration drops ghosts
-On first load of a legacy id-pair map, the engine SHALL build records from the live Edge tree and a presence snapshot under the pair lock, applying the stale-id rebind rules to pairs whose bookmark id or raindrop id is missing. Pairs that cannot be resolved on either side SHALL be dropped and counted in a single log line. The legacy map SHALL be retained under a backup key until the next completed reconcile finish. If the snapshot cannot be fetched, migration SHALL complete from the tree only, set `migrationPartial`, and deletes SHALL be blocked until a later wake completes the Raindrop side.
+### Requirement: Stored pairs in any other format are refused, not overwritten
+The engine SHALL load stored pairs only in the v2 record format. When nothing is stored, it SHALL start with an empty v2 pair map. When the stored value has any other shape, the engine SHALL refuse the operation with an error and SHALL NOT overwrite, convert or discard the stored value.
 
-#### Scenario: Legacy pair with both sides alive
-- **WHEN** a legacy `(bookmarkId, raindropId)` entry has a live node and a raindrop id present in the snapshot
-- **THEN** a record is created with url fields from the node and no log noise
+#### Scenario: Fresh install
+- **WHEN** no pair map is stored
+- **THEN** the engine starts with an empty v2 pair map
 
-#### Scenario: Legacy pair unresolved on both sides
-- **WHEN** a legacy entry's bookmark id is not in the tree and its raindrop id is not in the snapshot
-- **AND** no rebind by URL is possible because the record has no URL
-- **THEN** the entry is dropped and included in the migration summary count
-
-#### Scenario: Export unavailable at migration
-- **WHEN** migration runs and the export fetch fails
-- **THEN** records are built from the tree, `migrationPartial` is set, and no delete job executes until a complete snapshot is obtained
+#### Scenario: Legacy or unknown pair map
+- **WHEN** the stored pair map is not in the v2 format
+- **THEN** the operation that loads pairs fails with an error
+- **AND** the stored value is left unchanged
