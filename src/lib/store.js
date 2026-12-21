@@ -215,7 +215,23 @@ export async function healStoredConfig() {
 }
 
 export async function setConfig(patch) {
-  return patchKey(KEY.CONFIG, getConfig, patch, normalizeConfig);
+  const tokenChanged = "token" in (patch || {}) && patch.token !== (await getConfig()).token;
+  const next = await patchKey(KEY.CONFIG, getConfig, patch, normalizeConfig);
+  if (tokenChanged) await clearAuthHalt();
+  return next;
+}
+
+/**
+ * A new token voids an auth halt: clear it now instead of waiting for a drain
+ * that processes jobs (an empty queue never would, and the toolbar badge would
+ * stay red). A tripped breaker keeps its halt until Allow or Discard.
+ */
+async function clearAuthHalt() {
+  return withLock(async () => {
+    const status = await getStatus();
+    if (!status.deletionsHalted || status.deleteBreakerTripped) return;
+    await setStatusUnlocked({ deletionsHalted: false, lastError: null });
+  });
 }
 
 /** Raindrop-only collection allowlist (drafted with folder policies in Options). */

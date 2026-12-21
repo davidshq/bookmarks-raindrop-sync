@@ -116,6 +116,12 @@ the halt with the pending count, and the user chooses **Allow these deletes**
 or **Discard pending deletes** (jobs dropped, pairs kept). It gates every
 `delete-edge` and `delete-raindrop` job.
 
+A halt that waits on the user (breaker, auth failure, storage write failure,
+bulk-import pause, missing token) sets a red `!` badge on the toolbar icon.
+The breaker, auth and bulk-pause halts also raise one system notification per
+new reason, which opens Options (`attention.js`); storage failures and a
+missing token are badge-only. Self-resuming pauses (rate limits, wake caps) do neither.
+
 ## Presence
 
 One `GET /raindrops/0/export.csv` returns every live id and URL

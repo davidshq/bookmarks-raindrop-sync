@@ -8,7 +8,8 @@
 // alive through fetch/storage. The heartbeat is (re)created on every SW
 // evaluation, not only onInstalled/onStartup.
 
-import { ALARM_NAME, HEARTBEAT_MINUTES, MSG, SYNC_MODE } from "../lib/constants.js";
+import { ALARM_NAME, HEARTBEAT_MINUTES, KEY, MSG, SYNC_MODE } from "../lib/constants.js";
+import { computeAttention, shouldNotify } from "../lib/attention.js";
 import {
   tick,
   drain,
@@ -52,6 +53,7 @@ import {
   resolveBulkPromptAfterMatch,
   estimateDrainEtaMinutes,
   formatBulkQueueNotice,
+  getBulkPrompt,
 } from "../lib/queue-bulk-prompt.js";
 import { buildTrashSafePayload } from "../lib/trash-hygiene.js";
 
@@ -104,11 +106,92 @@ function logSwError(context, err) {
   return appendLog("error", `${context}: ${message}`);
 }
 
+/* ---- attention: badge + notification when sync needs the user ---- */
+
+const ATTENTION_NOTIFICATION_ID = "ers-attention";
+const ACTION_TITLE = "Bookmarks ↔ Raindrop Sync";
+/** Badge state last applied in this worker evaluation ("" = clear). */
+let appliedAttention = null;
+let attentionRunning = false;
+let attentionAgain = false;
+
+/**
+ * Mirror computeAttention() onto the toolbar badge and title, and raise one
+ * notification per new reason. The last notified key lives in session
+ * storage so a worker restart does not re-notify; clearing re-arms it.
+ */
+async function applyAttention() {
+  const [status, config, bulkPrompt] = await Promise.all([
+    getStatus(),
+    getConfig(),
+    getBulkPrompt(),
+  ]);
+  const attention = computeAttention({ status, bulkPrompt, hasToken: !!config.token });
+  const sig = attention ? `${attention.key}|${attention.message}` : "";
+  if (sig !== appliedAttention) {
+    appliedAttention = sig;
+    await chrome.action.setBadgeText({ text: attention ? "!" : "" });
+    if (attention) await chrome.action.setBadgeBackgroundColor({ color: "#d93025" });
+    await chrome.action.setTitle({
+      title: attention ? `${ACTION_TITLE}: ${attention.title}\n${attention.message}` : ACTION_TITLE,
+    });
+  }
+
+  const { attentionNotified = null } = await chrome.storage.session.get("attentionNotified");
+  if (shouldNotify(attention, attentionNotified)) {
+    await chrome.notifications.create(ATTENTION_NOTIFICATION_ID, {
+      type: "basic",
+      iconUrl: chrome.runtime.getURL("icons/icon128.png"),
+      title: attention.title,
+      message: attention.message,
+      priority: 2,
+      requireInteraction: true,
+    });
+    await chrome.storage.session.set({ attentionNotified: attention.key });
+  } else if (!attention?.notify && attentionNotified) {
+    await chrome.storage.session.set({ attentionNotified: null });
+    await chrome.notifications.clear(ATTENTION_NOTIFICATION_ID);
+  }
+}
+
+/** Coalesce bursts of status writes (every drain step) into serial refreshes. */
+async function refreshAttention() {
+  if (attentionRunning) {
+    attentionAgain = true;
+    return;
+  }
+  attentionRunning = true;
+  try {
+    do {
+      attentionAgain = false;
+      await applyAttention();
+    } while (attentionAgain);
+  } catch (err) {
+    console.error("[ers] attention:", err);
+  } finally {
+    attentionRunning = false;
+  }
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (KEY.STATUS in changes || KEY.BULK_PROMPT in changes || KEY.CONFIG in changes) {
+    void refreshAttention();
+  }
+});
+
+chrome.notifications.onClicked.addListener((id) => {
+  if (id !== ATTENTION_NOTIFICATION_ID) return;
+  void chrome.notifications.clear(id);
+  void chrome.runtime.openOptionsPage();
+});
+
 // Recreate the alarm whenever this worker starts — not only on install/startup.
 // Heal stale bidirectional config here, not inside getConfig: a read that
 // writes can race an Options save and put the old token back.
 ensureHeartbeat();
 void healStoredConfig();
+void refreshAttention();
 
 // Heartbeat and config heal already ran above on this evaluation.
 chrome.runtime.onInstalled.addListener(() => {
