@@ -13,7 +13,7 @@ import { isPairBookmarkLive } from "./pair-rebind.js";
  * @typedef {{
  *   at: number,
  *   pairs: number,
- *   liveLive: number,
+ *   liveLive: number|null,
  *   staleEdgeId: number,
  *   staleRaindropId: number|null,
  *   edgeOnlyUrls: number|null,
@@ -91,7 +91,7 @@ export function computePairHealth({ records, treeIndex, snapshot = null, now = D
   return {
     at: now,
     pairs: Object.keys(records || {}).length,
-    liveLive,
+    liveLive: snapshot ? liveLive : null,
     staleEdgeId,
     staleRaindropId: snapshot ? staleRaindropId : null,
     edgeOnlyUrls,
@@ -117,7 +117,7 @@ export function formatPairHealth(h, now = Date.now()) {
   const age =
     h.snapshotAt != null ? `${Math.max(0, Math.round((now - h.snapshotAt) / 60000))} min` : "none";
   return (
-    `Pairs ${h.pairs}: ${h.liveLive} live↔live, ${h.staleEdgeId} stale Edge id, ` +
+    `Pairs ${h.pairs}: ${n(h.liveLive)} live↔live, ${h.staleEdgeId} stale Edge id, ` +
     `${n(h.staleRaindropId)} stale Raindrop id. ` +
     `Edge-only URLs ${n(h.edgeOnlyUrls)}, Raindrop-only URLs ${n(h.raindropOnlyUrls)}. ` +
     `Duplicate URL groups: Edge ${h.duplicateUrlGroupsEdge}, Raindrop ${n(h.duplicateUrlGroupsRaindrop)}. ` +

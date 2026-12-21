@@ -1,5 +1,4 @@
-// Pair records (design D1/D2): record writes, derived indexes, and the
-// one-shot v1 → v2 migration (memo invariant 6: migration drops ghosts).
+// Pair records (design D1/D2): record writes and derived indexes.
 
 import assert from "node:assert/strict";
 import { test } from "vitest";
@@ -7,7 +6,6 @@ import {
   setupEngine,
   edgeBookmark,
   edgeFolder,
-  jobsOfKind,
   storage,
   warmPresence,
   renumberBookmarks,
@@ -88,126 +86,6 @@ test("indexes rebuild after add, rebind and remove without a separate index writ
   await eng.store.forgetPairByRaindrop("r2");
   await eng.store.forgetSynced("b1");
   assert.deepEqual((await eng.store.getPairs()).byBookmark, {});
-});
-
-/** Seed a legacy v1 map as older versions stored it. */
-async function seedV1(byBookmark) {
-  const byRaindrop = {};
-  for (const [b, r] of Object.entries(byBookmark)) byRaindrop[r] = b;
-  storage.set("pairs", { byBookmark, byRaindrop });
-  storage.set("reconcile", {
-    cursorPage: 0,
-    seenAcc: ["1"],
-    parkedAliveIds: ["2"],
-    aliveConfirmOffset: 3,
-  });
-}
-
-test("migration keeps live pairs, rebinds by URL, drops ghosts (invariant 6)", async () => {
-  const { eng, mock, root } = await setupEngine();
-  const live = mock._seedRich(root._id, { link: "https://m.example/live", title: "live" });
-  const survivor = mock._seedRich(root._id, { link: "https://m.example/forked", title: "orig" });
-  const renamedTarget = mock._seedRich(root._id, {
-    link: "https://m.example/renum",
-    title: "renum",
-  });
-
-  const liveBm = await edgeBookmark("1", "live", "https://m.example/live");
-  const forkBm = await edgeBookmark("1", "forked", "https://m.example/forked");
-  const renumBm = await edgeBookmark("1", "renum", "https://m.example/renum");
-
-  await seedV1({
-    [liveBm.id]: String(live._id), // both alive
-    [forkBm.id]: "88888", // raindrop trashed fork; URL alive as `survivor`
-    old_renum_id: String(renamedTarget._id), // Edge id renumbered; URL alive in tree
-    dead_dead: "99999", // both gone, no URL anywhere
-  });
-  // Legacy reconcile keys go on first load.
-  const view = await eng.store.ensurePairsMigrated();
-  assert.equal(view.migrationPartial, true, "id-only records until URLs are filled");
-  const rs = storage.get("reconcile");
-  assert.equal("seenAcc" in rs || "parkedAliveIds" in rs || "aliveConfirmOffset" in rs, false);
-  assert.ok(storage.get("pairsV1Backup"), "v1 map backed up");
-
-  await eng.sync.drain(); // drain completes the migration with a client
-  const pairs = await eng.store.getPairs();
-  assert.equal(pairs.migrationPartial, false);
-  assert.equal(pairs.byBookmark[liveBm.id], String(live._id), "kept");
-  assert.equal(pairs.byBookmark[forkBm.id], String(survivor._id), "Raindrop id rebound");
-  assert.equal(pairs.byBookmark[renumBm.id], String(renamedTarget._id), "Edge id rebound");
-  assert.equal(pairs.records["99999"], undefined, "unresolvable ghost dropped");
-  assert.equal(Object.keys(pairs.records).length, 3);
-  assert.equal(pairs.records[String(live._id)].url, "https://m.example/live", "url filled");
-
-  const log = (await eng.store.getLog()).map((l) => l.message);
-  const summary = log.filter((m) => m.startsWith("Pair migration:"));
-  assert.equal(summary.length, 1, "one summary line");
-  assert.match(summary[0], /kept 3, rebound 2 \(1 Edge id, 1 Raindrop id\), dropped 1/);
-  assert.equal((await jobsOfKind(eng, "delete-edge")).length, 0, "migration never deletes");
-  assert.equal((await jobsOfKind(eng, "delete-raindrop")).length, 0);
-});
-
-test("export unavailable at migration: partial, absence deletes blocked, retried later", async () => {
-  const { eng, mock, root } = await setupEngine();
-  const alive = mock._seedRich(root._id, { link: "https://p.example/a", title: "a" });
-  const bmA = await edgeBookmark("1", "a", "https://p.example/a");
-  const bmGone = await edgeBookmark("1", "gone", "https://p.example/gone");
-  await seedV1({ [bmA.id]: String(alive._id), [bmGone.id]: "4242" });
-  await eng.store.ensurePairsMigrated();
-
-  const realExport = mock.exportRaindropsCsv;
-  mock.exportRaindropsCsv = async () => {
-    throw new Error("export 502");
-  };
-  await eng.sync.drain();
-  let pairs = await eng.store.getPairs();
-  assert.equal(pairs.migrationPartial, true, "partial without an export");
-  assert.equal(pairs.records[String(alive._id)].url, "https://p.example/a", "tree side filled");
-  assert.ok(
-    (await eng.store.getLog()).some((l) => /Raindrop export unavailable/.test(l.message)),
-    "partial migration logged"
-  );
-
-  // Next wake with a working export completes migration first, then deletes
-  // run on a complete snapshot (4242 has no survivor → candidate).
-  mock.exportRaindropsCsv = realExport;
-  await eng.reconcile.reconcile({ force: true });
-  pairs = await eng.store.getPairs();
-  assert.equal(pairs.migrationPartial, false, "completed on a later wake");
-  assert.ok(
-    (await jobsOfKind(eng, "delete-edge")).some((j) => j.raindropId === "4242"),
-    "absence deletes resume once migration is complete"
-  );
-});
-
-test("absence deletes stay off while migrationPartial is set", async () => {
-  const { eng, mock, root } = await setupEngine();
-  mock._seedRich(root._id, { link: "https://q.example/keep", title: "keep" });
-  const bm = await edgeBookmark("1", "gone", "https://q.example/gone");
-  await eng.store.recordSynced(bm.id, "5151", { url: "https://q.example/gone" });
-  await eng.store.rewritePairRecords((stored) => ({
-    records: stored.records,
-    migrationPartial: true,
-    result: null,
-  }));
-  // Export fails so migration cannot complete during this reconcile.
-  mock.exportRaindropsCsv = async () => {
-    throw new Error("export 503");
-  };
-  await eng.reconcile.reconcile({ force: true });
-  assert.equal((await jobsOfKind(eng, "delete-edge")).length, 0);
-});
-
-test("v1 backup dropped after the next completed finish", async () => {
-  const { eng, mock, root } = await setupEngine();
-  const item = mock._seedRich(root._id, { link: "https://v.example/", title: "v" });
-  const bm = await edgeBookmark("1", "v", "https://v.example/");
-  await seedV1({ [bm.id]: String(item._id) });
-  await eng.store.ensurePairsMigrated();
-  assert.ok(storage.get("pairsV1Backup"));
-  await eng.reconcile.reconcile({ force: true });
-  assert.equal(storage.has("pairsV1Backup"), false, "backup gone after a completed finish");
-  assert.equal((await eng.store.getPairs()).byBookmark[bm.id], String(item._id));
 });
 
 test("Match existing skips bookmarks in excluded folders", async () => {
@@ -374,6 +252,29 @@ test("mergeRepairPlan does not let a kept pair take a raindrop claimed after the
   assert.equal(result.kept, 1);
 });
 
+test("mergeRepairPlan moves a rebound kept pair to its new bookmark id", async () => {
+  const { eng } = await setupEngine();
+  // Dry-run saw raindrop 7 on bookmark 12; Chromium renumbered it to 901.
+  const plan = { pairsSnapshot: { 12: "7", 10: "100" }, keptPairs: { 901: "7", 10: "100" } };
+  const live = new Set(["901", "10"]);
+
+  const untouched = eng.repairPairs.mergeRepairPlan(plan, { 12: "7", 10: "100" }, live);
+  assert.deepEqual(untouched.byBookmark, { 901: "7", 10: "100" }, "old id dropped, not kept");
+  assert.equal(untouched.result.kept, 2);
+
+  // A live event re-paired 7 onto 901 between dry-run and apply: no double claim.
+  const repaired = eng.repairPairs.mergeRepairPlan(plan, { 901: "7", 10: "100" }, live);
+  assert.deepEqual(repaired.byBookmark, { 901: "7", 10: "100" });
+
+  // Bookmark 12 came back holding another raindrop after the plan: both survive.
+  const reused = eng.repairPairs.mergeRepairPlan(
+    plan,
+    { 12: "8", 10: "100" },
+    new Set(["901", "10", "12"])
+  );
+  assert.deepEqual(reused.byBookmark, { 12: "8", 901: "7", 10: "100" });
+});
+
 test("Repair apply accepts a shrunk export as the new presence baseline", async () => {
   const { eng, mock } = await setupEngine();
   const csv = (n) =>
@@ -406,7 +307,6 @@ test("upload jobs carry the node's dateAdded; a later event at the id replaces i
 test("applyMatchExisting persists a batch in a single pairs write and skips no-op writes", async () => {
   const { eng } = await setupEngine();
   const { KEY } = eng.constants;
-  await eng.store.ensurePairsMigrated();
 
   const bms = [];
   for (let i = 0; i < 25; i++) {

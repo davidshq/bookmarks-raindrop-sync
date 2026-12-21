@@ -1089,12 +1089,8 @@ test("reconcile skip Status copy", async () => {
 });
 
 test("trash-safe Status derive", async () => {
-  const {
-    deriveTrashSafeState,
-    formatTrashSafeNotice,
-    buildTrashSafePayload,
-    trashSafeButtonLabel,
-  } = await import("../src/lib/trash-hygiene.js");
+  const { deriveTrashSafeState, formatTrashSafeNotice, buildTrashSafePayload } =
+    await import("../src/lib/trash-hygiene.js");
   assert.equal(deriveTrashSafeState(null), "unknown");
   assert.equal(deriveTrashSafeState({}), "unknown");
   assert.equal(
@@ -1119,11 +1115,7 @@ test("trash-safe Status derive", async () => {
       "Check Trash again"
     )
   );
-  // Every click rescans from page 0, so there is no separate Continue.
-  assert.equal(trashSafeButtonLabel("partial"), "Check Trash");
-  assert.equal(trashSafeButtonLabel("safe"), "Check Trash");
   assert.equal(buildTrashSafePayload(null).state, "unknown");
-  assert.equal(buildTrashSafePayload(null).buttonLabel, "Check Trash");
 });
 
 test("confirm-GET presence machinery is gone", async () => {
@@ -1153,16 +1145,13 @@ test("confirm-GET presence machinery is gone", async () => {
     "wake-budget.js",
     "repair-pairs.js",
     "constants.js",
+    "store.js",
   ]) {
     const text = await src(file);
     for (const name of removed) {
       assert.ok(!text.includes(name), `${file} still references ${name}`);
     }
   }
-  // store.js names the legacy keys only to drop them on first load.
-  const store = await src("store.js");
-  assert.ok(store.includes("LEGACY_RECONCILE_KEYS"));
-  assert.ok(!store.includes("parkAliveIds"), "park helpers removed");
   const finish = await src("reconcile-finish.js");
   assert.ok(!finish.includes("getRaindrop("), "finish never GETs a raindrop by id");
 });

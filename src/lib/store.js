@@ -11,7 +11,7 @@
 // concurrent drain / live-capture / reconcile cannot clobber each other's RMW
 // updates. The lock is in-process only (one service worker); getConfig does
 // not write, so an Options save cannot race a heal. Pairs are v2 records keyed
-// by raindrop id (see the pairs section); legacy DEDUP / v1 maps convert once.
+// by raindrop id (see the pairs section).
 // Confirmed deletes/offloads use clearPairWithTombstone (tombstone + forget pair).
 
 import {
@@ -273,10 +273,7 @@ export async function clearOverride(folderId) {
 // it is stable while the raindrop lives; the Edge bookmark id is a cached
 // field that Chromium may reassign at any time (AGENTS.md). byBookmark /
 // byRaindrop / byUrlKey are rebuilt from the records on every load and are
-// never written. A legacy v1 map ({ byBookmark, byRaindrop }) is converted to
-// minimal records on first load, backed up under PAIRS_V1_BACKUP, and flagged
-// migrationPartial until pair-migration.js fills URLs from the tree and the
-// presence snapshot.
+// never written.
 
 /**
  * @typedef {{
@@ -297,7 +294,7 @@ export async function clearOverride(folderId) {
  * id it survives a renumber and cannot be edited, so a node whose dateAdded
  * differs is a different bookmark (pair-rebind isPairBookmarkLive).
  *
- * @typedef {{ v: 2, records: Record<string, PairRecord>, migrationPartial?: boolean, migrationLogged?: boolean }} StoredPairs
+ * @typedef {{ v: 2, records: Record<string, PairRecord> }} StoredPairs
  *
  * @typedef {{
  *   v: 2,
@@ -305,7 +302,6 @@ export async function clearOverride(folderId) {
  *   byBookmark: Record<string, string>,
  *   byRaindrop: Record<string, string>,
  *   byUrlKey: Record<string, string[]>,
- *   migrationPartial: boolean,
  * }} PairsView
  */
 
@@ -359,57 +355,20 @@ export function pairsView(stored) {
     byBookmark,
     byRaindrop,
     byUrlKey,
-    migrationPartial: !!stored?.migrationPartial,
   };
 }
 
-/** True for the legacy two-map shape. */
-export function isLegacyPairs(stored) {
-  return !!stored && stored.v !== 2 && !!stored.byBookmark && !!stored.byRaindrop;
-}
-
 /**
- * Minimal v2 records from a v1 map: ids only, no URL. Later forward links to
- * the same raindrop id win (matches v1 recordSynced overwrite order).
- * @param {{ byBookmark?: Record<string, string> }} v1
- * @returns {Record<string, PairRecord>}
- */
-export function recordsFromLegacy(v1) {
-  const records = {};
-  for (const [bid, rid] of Object.entries(v1?.byBookmark || {})) {
-    if (rid == null || bid == null) continue;
-    records[String(rid)] = makePairRecord(rid, { bookmarkId: bid });
-  }
-  return records;
-}
-
-/**
- * Load stored v2 pairs, converting legacy DEDUP / v1 once. Caller holds withLock.
+ * Load stored v2 pairs. Caller holds withLock. A fresh install has none yet.
+ * Any other stored shape is refused rather than overwritten: the v1 → v2
+ * migration was removed once every profile had finished it.
  * @returns {Promise<StoredPairs>}
  */
 async function loadStoredPairsUnlocked() {
   const existing = await read(KEY.PAIRS, null);
-  if (existing?.v === 2 && existing.records) return existing;
-
-  let legacy = isLegacyPairs(existing) ? existing : null;
-  if (!legacy) {
-    const dedup = await read(KEY.DEDUP, {});
-    legacy = { byBookmark: {}, byRaindrop: {} };
-    for (const [bookmarkId, raindropId] of Object.entries(dedup)) {
-      if (raindropId == null) continue;
-      legacy.byBookmark[bookmarkId] = String(raindropId);
-      legacy.byRaindrop[String(raindropId)] = bookmarkId;
-    }
-  }
-  const records = recordsFromLegacy(legacy);
-  /** @type {StoredPairs} */
-  const stored = { v: 2, records, migrationPartial: Object.keys(records).length > 0 };
-  if (stored.migrationPartial) {
-    await writeMany({ [KEY.PAIRS_V1_BACKUP]: legacy, [KEY.PAIRS]: stored });
-  } else {
-    await write(KEY.PAIRS, stored);
-  }
-  return stored;
+  if (existing == null) return { v: 2, records: {} };
+  if (existing.v === 2 && existing.records) return existing;
+  throw new Error("Stored pairs are not in the v2 format; refusing to overwrite them.");
 }
 
 /**
@@ -425,18 +384,6 @@ async function mutatePairs(fn) {
     await write(KEY.PAIRS, stored);
     return result;
   });
-}
-
-/**
- * Convert a legacy map to v2 records (id-only, migrationPartial) and drop
- * reconcile keys the confirm-GET engine used. URLs are filled by
- * pair-migration.js once the tree and a presence snapshot are available.
- * @returns {Promise<PairsView>}
- */
-export async function ensurePairsMigrated() {
-  const view = await getPairs();
-  await dropLegacyReconcileState();
-  return view;
 }
 
 /** @returns {Promise<PairsView>} */
@@ -648,11 +595,11 @@ export async function applyPairChanges(changes) {
 }
 
 /**
- * Replace records wholesale under the lock (pair migration, Match existing batch).
- * `fn` receives the current stored pairs and returns the next records plus flags.
+ * Replace records wholesale under the lock (Match existing batch).
+ * `fn` receives the current stored pairs and returns the next records.
  * Return `write: false` to skip persisting when nothing changed.
  * @template T
- * @param {(stored: StoredPairs) => { records?: Record<string, PairRecord>, migrationPartial?: boolean, migrationLogged?: boolean, write?: boolean, result: T }} fn
+ * @param {(stored: StoredPairs) => { records?: Record<string, PairRecord>, write?: boolean, result: T }} fn
  * @returns {Promise<T>}
  */
 export async function rewritePairRecords(fn) {
@@ -661,20 +608,10 @@ export async function rewritePairRecords(fn) {
     const out = fn(stored);
     if (out.write !== false) {
       stored.records = out.records;
-      if (out.migrationPartial !== undefined) stored.migrationPartial = !!out.migrationPartial;
-      if (out.migrationLogged !== undefined) stored.migrationLogged = !!out.migrationLogged;
       await write(KEY.PAIRS, stored);
     }
     return out.result;
   });
-}
-
-/** Drop the v1 backup once a completed reconcile finish proves v2 works. */
-export async function dropPairsV1Backup() {
-  const got = await chrome.storage.local.get(KEY.PAIRS_V1_BACKUP);
-  if (!(KEY.PAIRS_V1_BACKUP in got)) return false;
-  await chrome.storage.local.remove(KEY.PAIRS_V1_BACKUP);
-  return true;
 }
 
 /* ---- Edge→Raindrop delete ledger (evidence from onRemoved payloads) ---- */
@@ -926,17 +863,6 @@ export async function isChangeSuppressed(bookmarkId) {
 
 /* ---- reconcile progress ---- */
 
-/** Reconcile-state keys the confirm-GET engine used; dropped on first load. */
-const LEGACY_RECONCILE_KEYS = [
-  "seenAcc",
-  "unsettledConfirmCatchUp",
-  "aliveConfirmOffset",
-  "tombstonePruneOffset",
-  "tombstoneConfirmOffset",
-  "parkedAliveIds",
-  "trashHygieneNextPage",
-];
-
 export async function getReconcileState() {
   return read(KEY.RECONCILE, {
     cursorPage: 0,
@@ -968,15 +894,6 @@ export async function getReconcileState() {
 
 export async function setReconcileState(patch) {
   return patchKey(KEY.RECONCILE, getReconcileState, patch);
-}
-
-/** Remove confirm-GET / catch-up / parking fields left by older versions. */
-async function dropLegacyReconcileState() {
-  const state = await read(KEY.RECONCILE, null);
-  if (!state || !LEGACY_RECONCILE_KEYS.some((k) => k in state)) return;
-  const next = { ...state };
-  for (const k of LEGACY_RECONCILE_KEYS) delete next[k];
-  await write(KEY.RECONCILE, next);
 }
 
 /* ---- collection-path cache: "Edge/Work/ProjectA" -> collectionId ---- */

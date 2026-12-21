@@ -320,13 +320,11 @@ async function refreshStatus() {
   setLine($("reconcileSkipLine"), formatReconcileSkipNotice(skipStatus, resp.pending));
   setLine($("wakeThrottleLine"), formatLastThrottleNotice(resp.status));
 
-  // The worker always sends notice + buttonLabel with trashSafe (buildTrashSafePayload).
-  const checkTrashBtn = $("checkTrash");
+  // The worker always sends a notice with trashSafe (buildTrashSafePayload).
   const checkTrashStatus = $("checkTrashStatus");
   const trashSafe = resp.syncMode === SYNC_MODE.BIDIRECTIONAL ? resp.trashSafe : null;
   $("trashSafeRow").classList.toggle("hidden", !trashSafe);
   $("trashSafeLine").textContent = trashSafe?.notice ?? "";
-  if (checkTrashBtn) checkTrashBtn.textContent = trashSafe?.buttonLabel ?? "Check Trash";
   if (!trashSafe && checkTrashStatus) checkTrashStatus.textContent = "";
 
   setLine($("haltBanner"), formatHaltBanner(resp.status));
@@ -652,9 +650,9 @@ async function runMatchExistingUi() {
 /**
  * Repair pairs: dry-run summary, confirm, apply. Pair map only — no Edge or
  * Raindrop writes. Drops queued delete jobs and resets the delete breaker.
+ * @param {HTMLElement} out status line next to the button that started it
  */
-async function runRepairPairsUi() {
-  const out = $("repairPairsStatus");
+async function runRepairPairsUi(out) {
   out.textContent = "Downloading Raindrop export + checking pairs…";
   try {
     const plan = await chrome.runtime.sendMessage({ type: MSG.REPAIR_PAIRS_PLAN });
@@ -1341,13 +1339,12 @@ $("testToken").addEventListener("click", testToken);
 $("backfill").addEventListener("click", runBackfill);
 $("reconcile").addEventListener("click", () => runReconcile());
 $("matchExisting").addEventListener("click", () => void runMatchExistingUi());
-$("repairPairs").addEventListener("click", () => void runRepairPairsUi());
-$("pairHealthRepair").addEventListener("click", async () => {
-  // Same dry-run → confirm → apply flow as Manual Sync; mirror its status here.
-  const out = $("pairHealthRepairStatus");
-  await runRepairPairsUi();
-  out.textContent = $("repairPairsStatus").textContent;
-});
+$("repairPairs").addEventListener("click", () => void runRepairPairsUi($("repairPairsStatus")));
+// Same dry-run → confirm → apply flow as Manual Sync, reported next to the shortcut.
+$("pairHealthRepair").addEventListener(
+  "click",
+  () => void runRepairPairsUi($("pairHealthRepairStatus"))
+);
 $("presenceDeletesEnabled").addEventListener("change", async (e) => {
   await setConfig({ presenceDeletesEnabled: e.target.checked });
   $("pairHealthRepairStatus").textContent = e.target.checked

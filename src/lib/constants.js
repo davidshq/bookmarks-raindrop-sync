@@ -108,13 +108,9 @@ export const KEY = {
   QUEUE: "queue", // [ { id, kind, attempts, nextAttemptAt, ... } ]
   /** Poison / exhausted jobs removed from QUEUE: [{ ...job, lastError, deadAt }] */
   DEAD_LETTER: "deadLetter",
-  DEDUP: "dedup", // legacy { [bookmarkId]: raindropId } — read once into PAIRS, not dual-written
-  // v2: { v: 2, records: { [raindropId]: PairRecord }, migrationPartial? }.
+  // v2: { v: 2, records: { [raindropId]: PairRecord } }.
   // byBookmark / byUrlKey are derived in memory (store.js), never persisted.
-  // v1 (legacy): { byBookmark: { [bookmarkId]: raindropId }, byRaindrop: { … } }
   PAIRS: "pairs",
-  /** v1 pair map kept after migration until the next completed reconcile finish. */
-  PAIRS_V1_BACKUP: "pairsV1Backup",
   /** Presence snapshot, durable form: { at, ids: string[], complete, count, lastCompleteCount }. */
   PRESENCE: "presence",
   /** Edge→Raindrop delete evidence: { [bookmarkId]: { urlKey, url, title, at, bookmarkId, raindropId } }. */
@@ -268,7 +264,7 @@ export function drainJobsCap(pending) {
 }
 /**
  * Presence snapshot (Raindrop export.csv) age after which on-demand consumers
- * (upload reclaim, delete survival check, Repair, migration) refresh it. Fixed,
+ * (upload reclaim, delete survival check, Repair) refresh it. Fixed,
  * independent of the reconcile interval; heartbeat refresh uses the interval.
  */
 export const PRESENCE_STALE_MS = 10 * 60 * 1000;

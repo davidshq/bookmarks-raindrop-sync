@@ -2814,11 +2814,20 @@ async function scenario79_repairPairs() {
   assert.equal(health.pairs, 4, "pair health recomputed after apply");
   assert.equal(health.staleRaindropId, 1, "late pair's raindrop is not in the export");
 
-  // Pure planner: a reverse-only entry counts as both-dead noise, not a kept pair.
+  // Pure planner: a pair dead on both sides is pruned, not kept.
   const pure = planRepairFromInputs(
     "id,url\n1,https://a.example/\n",
     [{ id: "b1", url: "https://a.example/" }],
-    { byBookmark: {}, byRaindrop: { 999: "b-old" } },
+    {
+      records: {
+        999: {
+          raindropId: "999",
+          bookmarkId: "b-old",
+          url: "https://gone.example/",
+          urlKey: "https://gone.example/",
+        },
+      },
+    },
     {}
   );
   assert.equal(pure.pruneBothDead, 1);

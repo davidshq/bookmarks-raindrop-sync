@@ -37,13 +37,11 @@ import {
   getPairs,
   getStoredPairs,
   rewritePairs,
-  recordsFromLegacy,
   getTombstones,
   pruneTombstones,
   resetDeleteBreaker,
   setPairHealth,
   appendLog,
-  ensurePairsMigrated,
 } from "./store.js";
 import * as queue from "./queue.js";
 import { indexExportByUrl } from "./export-csv.js";
@@ -124,7 +122,7 @@ export function planRepairFromInputs(
     rec?.bookmarkId != null &&
     isPairBookmarkLive(rec, treeIndex.byId.get(String(rec.bookmarkId)), pendingBookmarkIds);
 
-  const records = pairs.records ?? recordsFromLegacy(pairs);
+  const records = pairs.records || {};
   const pairsSnapshot = {};
   for (const [rid, rec] of Object.entries(records)) {
     if (rec?.bookmarkId != null) pairsSnapshot[String(rec.bookmarkId)] = rid;
@@ -248,7 +246,6 @@ export async function planRepairPairs() {
  * @returns {Promise<{ ok: boolean, pairs: number, rebound: number, tombstonesCleared: number, deletesDropped: number, error?: string }>}
  */
 export async function applyRepairPairs(plan) {
-  await ensurePairsMigrated();
   if (!plan || !plan.keptPairs || !Array.isArray(plan.matched)) {
     return {
       ok: false,

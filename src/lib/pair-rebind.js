@@ -12,7 +12,7 @@
 //
 // Only a record whose URL survives nowhere becomes a delete-evidence candidate,
 // and the rebind pass itself never enqueues a delete. Everything here is pure
-// over (records, tree index, snapshot) so engine, migration, Match and Repair
+// over (records, tree index, snapshot) so engine, Match and Repair
 // share one implementation.
 
 import { primaryUrlKey, urlMatchKeys } from "./url-match.js";
@@ -271,7 +271,7 @@ export function rebindPass({
   const { byBookmark, byRaindrop } = pairsView({ records });
   const view = { byBookmark, byRaindrop };
 
-  // Fill URL for id-only records (v1 migration, old callers). The raindrop's
+  // Fill URL for id-only records (written by older versions). The raindrop's
   // own link wins: after a renumber the node at the old id may be another
   // bookmark. The node fills only when the export has no link for the id, and
   // lends its placement only when its URL agrees.

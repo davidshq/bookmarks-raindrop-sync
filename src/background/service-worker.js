@@ -38,15 +38,12 @@ import {
   appendLog,
   getReconcileState,
   getConfig,
-  ensurePairsMigrated,
   healStoredConfig,
   getStorageUsage,
   getDeleteBreaker,
   resetDeleteBreaker,
   getPairHealth,
 } from "../lib/store.js";
-import { completePairMigration } from "../lib/pair-migration.js";
-import { RaindropClient } from "../lib/raindrop.js";
 import {
   noteQueueDepthForBulkPrompt,
   snoozeBulkPrompt,
@@ -59,21 +56,6 @@ import { buildTrashSafePayload } from "../lib/trash-hygiene.js";
 
 function ensureHeartbeat() {
   chrome.alarms.create(ALARM_NAME, { periodInMinutes: HEARTBEAT_MINUTES });
-}
-
-/**
- * Convert a legacy pair map (id-only records) and, when a token exists, fill
- * URLs from the tree + one export. Drain / reconcile retry if this fails.
- */
-async function migratePairs() {
-  await ensurePairsMigrated();
-  const config = await getConfig();
-  const client = config.token ? new RaindropClient(config.token) : null;
-  try {
-    await completePairMigration({ client });
-  } catch (err) {
-    await handleClientError(err);
-  }
 }
 
 /**
@@ -195,13 +177,13 @@ void refreshAttention();
 
 // Heartbeat and config heal already ran above on this evaluation.
 chrome.runtime.onInstalled.addListener(() => {
-  void migratePairs().catch((err) => logSwError("pair migration", err));
   void appendLog("info", "Extension installed; heartbeat scheduled.");
 });
 
-chrome.runtime.onStartup.addListener(() => {
-  void migratePairs().catch((err) => logSwError("pair migration", err));
-});
+// Registered so Chromium wakes the worker at browser launch: evaluating this
+// file re-creates the heartbeat (alarms may not survive a restart) and
+// restores the attention badge (badge text is not persisted).
+chrome.runtime.onStartup.addListener(() => {});
 
 // Live capture: enqueue new bookmarks (URL nodes only) unless pull-suppressed.
 chrome.bookmarks.onCreated.addListener((id, node) => {

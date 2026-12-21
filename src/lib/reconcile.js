@@ -38,7 +38,6 @@ import {
   setReconcileState,
   setRaindropFolderAllowlist,
   appendLog,
-  ensurePairsMigrated,
   isRateLimited,
 } from "./store.js";
 import * as queue from "./queue.js";
@@ -56,7 +55,6 @@ import { isAllowlistActive, pruneAllowlist } from "./allowlist.js";
 import { RaindropClient } from "./raindrop.js";
 import { maybeEnqueuePullCreate } from "./reconcile-enqueue.js";
 import { finishReconcileCycle, finishPendingPresence } from "./reconcile-finish.js";
-import { completePairMigration } from "./pair-migration.js";
 import { withWakeBudget } from "./wake-budget.js";
 
 /** Job kinds that hit the Raindrop API (compete with listing for rate budget). */
@@ -116,7 +114,6 @@ function isReconcileInProgress(state) {
 }
 
 async function reconcileOnce({ force, budget }) {
-  await ensurePairsMigrated();
   const config = await getConfig();
   if (config.syncMode !== SYNC_MODE.BIDIRECTIONAL) {
     return { enqueued: 0, pages: 0, done: true };
@@ -158,7 +155,6 @@ async function reconcileOnce({ force, budget }) {
 
   const client = new RaindropClient(config.token);
   budget.bindClient(client);
-  await completePairMigration({ client, budget });
 
   // Listing finished last wake but its due export did not fit: finish now.
   if (presenceOnly) {

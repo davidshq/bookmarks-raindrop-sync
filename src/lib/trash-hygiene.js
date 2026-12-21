@@ -7,8 +7,7 @@
 // click resumes where the last stopped, and the sweep completes only after a
 // head rescan finds nothing new. Ids a partial sweep found stay pending until
 // enrolled. Emptying Trash early loses the Trash signal: snapshot absence
-// still finds the delete only while absence deletes are enabled and the pair
-// migration is complete.
+// still finds the delete only while absence deletes are enabled.
 // See "Trash hygiene" in docs/sync-engine.md and OpenSpec trash-safe-status.
 
 import { setReconcileState } from "./store.js";
@@ -60,11 +59,6 @@ export function formatTrashSafeNotice(snapshot, state = deriveTrashSafeState(sna
   }
 }
 
-/** Button label for the trash hygiene control (each click continues the sweep). */
-export function trashSafeButtonLabel(_state) {
-  return "Check Trash";
-}
-
 /**
  * Persist trash hygiene fields onto reconcile state.
  * @param {{
@@ -107,7 +101,6 @@ export function buildTrashSafePayload(snapshot) {
   return {
     state,
     notice: formatTrashSafeNotice(snapshot, state),
-    buttonLabel: trashSafeButtonLabel(state),
     trashHygieneAt: snapshot?.trashHygieneAt ?? null,
     trashScanComplete: !!snapshot?.trashScanComplete,
     trashPairedPending: Number(snapshot?.trashPairedPending) || 0,

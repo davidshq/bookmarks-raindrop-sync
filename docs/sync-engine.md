@@ -65,7 +65,7 @@ same way (AGENTS.md).
 
 | Where | What happens |
 |---|---|
-| Reconcile / Repair / migration: `rebindPass` | Stale Edge id: find the bookmark by `dateAdded`, then by URL under `edgePathAtSync`, then by URL anywhere in scope, never a bookmark bound to another live pair. Stale Raindrop id: the oldest snapshot id carrying the URL that is not bound to another live bookmark. Records written after the export began are never judged absent. |
+| Reconcile / Repair: `rebindPass` | Stale Edge id: find the bookmark by `dateAdded`, then by URL under `edgePathAtSync`, then by URL anywhere in scope, never a bookmark bound to another live pair. Stale Raindrop id: the oldest snapshot id carrying the URL that is not bound to another live bookmark. Records written after the export began are never judged absent. |
 | Upload at an id whose pair belongs to another bookmark | `rehomePair` moves that pair to its own bookmark (handles a two-way swap); the upload never writes onto the other pair's raindrop. |
 | Upload of an unpaired bookmark | `reclaimOwnPair` rebinds the one record carrying this node's `dateAdded` to this id. One hop per upload, so renumber chains of any length settle as bookmarks sync. Then reclaim by URL. |
 | Queued upload whose id now holds another bookmark | `retargetUpload` moves the job to the id its bookmark (`dateAdded`) holds now. |
@@ -103,7 +103,7 @@ A delete runs only with a positive signal **and** a failed survival check.
 | Direction | Signal | Identity check | Survival check |
 |---|---|---|---|
 | Edge → Raindrop | `onRemoved` with a node payload, recorded in the `edgeRemoved` ledger (7-day TTL) | The removed node (`dateAdded`, else URL) must be the pair's bookmark, in the handler and again at drain | Another in-scope copy of the URL, not bound to a different pair, keeps the raindrop and takes the pair |
-| Raindrop → Edge | Raindrop id in **Trash**, or absent from a **complete** snapshot (`presenceDeletesEnabled`, migration complete) | Strict rebind to the pair's own bookmark | Re-run at drain against a *later* export (`signalSeq`): live again, or URL alive under another id, keeps the bookmark (rebind) |
+| Raindrop → Edge | Raindrop id in **Trash**, or absent from a **complete** snapshot (`presenceDeletesEnabled`) | Strict rebind to the pair's own bookmark | Re-run at drain against a *later* export (`signalSeq`): live again, or URL alive under another id, keeps the bookmark (rebind) |
 
 An event with no payload enqueues nothing. A 404 on its own is never evidence.
 Excluded folders skip the local remove but still clear the pair.
@@ -129,7 +129,7 @@ One `GET /raindrops/0/export.csv` returns every live id and URL
 listing is kept only for **placement**, because the CSV has no collection.
 
 - **Refresh:** heartbeat at most once per quiet interval; on-demand consumers
-  (reclaim, delete survival, Repair, migration) when older than
+  (reclaim, delete survival, Repair) when older than
   `PRESENCE_STALE_MS` (10 min). Durable form is ids only, so URL consumers
   re-export after a worker restart.
 - **Complete or not:** false on a parse error, a truncated body, zero rows
@@ -146,7 +146,7 @@ listing is kept only for **placement**, because the CSV has no collection.
 
 Emptying Trash destroys the soft-delete signal. After that, a delete is found
 only by absence from a complete snapshot, and only while absence deletes are
-enabled and the pair migration is complete. Options → Status (bidirectional)
+enabled. Options → Status (bidirectional)
 shows one line (`trash-hygiene.js`):
 
 | Status | Meaning | What to do |
@@ -251,7 +251,6 @@ Vitest (`npm test`). Invariants and where they are tested:
 | Identity by `dateAdded` after a renumber (swaps, offloads, folders, deletes) | `identity.test.mjs` |
 | After a renumber, any event changes only its own bookmark and raindrop | `renumber-invariants.test.mjs`: add a row for every new event or job path |
 | Circuit breaker halts and resumes | `checklist.test.mjs` 7.8 |
-| Migration drops unresolvable ghosts | `pairs.test.mjs` |
 
 Live API scripts (`test:integration`, `test:smoke-bulk`) use the test account
 only (AGENTS.md). `test:integration` includes a renumber scenario
@@ -261,11 +260,8 @@ real Raindrop.
 ## Rollout on the primary profile (done)
 
 The rewrite is loaded on the primary Edge profile (openspec
-`sync-engine-rewrite` tasks 9.1–9.4). The steps, to repeat on any other
-profile: take a Raindrop export and a copy of the Bookmarks file first
-(AGENTS.md), then check:
-
-1. The one-line `Pair migration:` log entry.
-2. Status pair health: zero stale-id pairs and an unchanged breaker count
-   after the first completed check.
-3. The pre-migration pair backup is dropped after the next completed check.
+`sync-engine-rewrite` tasks 9.1–9.4), and its v1 → v2 pair migration finished
+there. The migration code was then removed (2026-12-20): a fresh install starts
+with an empty v2 pair map, and a stored pair map in any other shape is refused
+rather than overwritten. A profile still on a v1-era build should be
+reinstalled and re-paired with Match existing / Repair pairs instead.

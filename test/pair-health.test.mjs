@@ -72,6 +72,8 @@ test("without a URL index Raindrop-side URL counts are unknown, not zero", () =>
 
   const none = computePairHealth({ records, treeIndex: tree, snapshot: null, now: 0 });
   assert.equal(none.staleRaindropId, null, "unknown without a snapshot");
+  assert.equal(none.liveLive, null, "live↔live is unknown without a snapshot, not zero");
+  assert.match(formatPairHealth(none), /Pairs 1: \? live↔live/);
   assert.match(formatPairHealth(none), /Snapshot age none/);
 });
 

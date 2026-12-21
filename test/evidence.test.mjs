@@ -102,6 +102,35 @@ test("aged-out snapshot blocks absence deletes but not Trash deletes", async () 
   assert.deepEqual(ids, [trashed.rid], "only the Trash-listed pair is enqueued");
 });
 
+test("Trash delete waits for a usable export, then runs (known issue: no Trash-only path)", async () => {
+  const { eng, mock, root } = await setupEngine();
+  const { item, bm, rid } = await pairedBookmark(eng, mock, root, "1", "https://e.example/t-wait");
+  await mock.deleteRaindrop(item._id);
+  const realExport = mock.exportRaindropsCsv;
+  mock.exportRaindropsCsv = async () => {
+    throw new Error("export 503");
+  };
+  await eng.reconcile.reconcile({ force: true });
+  const [job] = await jobsOfKind(eng, "delete-edge");
+  assert.equal(job?.raindropId, rid, "Trash signal enqueues while exports fail");
+
+  await eng.sync.drain();
+  assert.ok(bookmarks.has(bm.id), "no survival check possible, so the bookmark stays");
+  const [deferred] = await jobsOfKind(eng, "delete-edge");
+  assert.ok(deferred, "job deferred, not dropped");
+  assert.ok(deferred.attempts >= 1, "counted as a retry");
+  assert.ok(
+    (await eng.store.getLog()).some((l) => /Presence snapshot unavailable/.test(l.message)),
+    "deferral is logged"
+  );
+
+  mock.exportRaindropsCsv = realExport;
+  await eng.queue.patchJob(deferred.id, { nextAttemptAt: 0 });
+  await eng.sync.drain();
+  assert.equal(bookmarks.has(bm.id), false, "runs once an export succeeds");
+  assert.equal((await jobsOfKind(eng, "delete-edge")).length, 0);
+});
+
 test("execution-time survival check: URL reappears under another id → rebind, bookmark kept", async () => {
   const { eng, mock, root } = await setupEngine();
   const { item, bm } = await pairedBookmark(eng, mock, root, "1", "https://e.example/late");

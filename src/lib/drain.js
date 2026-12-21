@@ -18,7 +18,6 @@ import {
   consumeAllowedDeleteJob,
   setStatus,
   appendLog,
-  ensurePairsMigrated,
   isRateLimited,
 } from "./store.js";
 import * as queue from "./queue.js";
@@ -27,7 +26,6 @@ import { buildCollectionIndex } from "./collections.js";
 import { handleClientError } from "./client-errors.js";
 import { processJob } from "./job-processors.js";
 import { migrateLegacyRaindropRoots } from "./migrate-roots.js";
-import { completePairMigration } from "./pair-migration.js";
 import { gateDrainForBulkPrompt, noteQueueDepthForBulkPrompt } from "./queue-bulk-prompt.js";
 import { withWakeBudget } from "./wake-budget.js";
 
@@ -85,7 +83,6 @@ export async function drain(opts = {}) {
     await withWakeBudget(
       async (budget) => {
         try {
-          await ensurePairsMigrated();
           await drainLoop(budget);
         } catch (err) {
           await appendLog("error", `Drain crashed: ${err.message}`);
@@ -123,8 +120,6 @@ async function drainLoop(budget) {
   } catch {
     // Logged inside ensureRootsMigrated; continue so queue still drains.
   }
-  // Fill id-only v1 pair records from the tree + export before any job reads them.
-  await completePairMigration({ client, budget });
 
   const dueJobs = await queue.due(Date.now());
   if (dueJobs.length === 0) {

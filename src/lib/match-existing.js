@@ -16,7 +16,6 @@ import {
   rewritePairRecords,
   appendLog,
   isRateLimited,
-  ensurePairsMigrated,
 } from "./store.js";
 
 /**
@@ -205,15 +204,14 @@ export function isPlannedBookmarkLive(row, entry) {
 }
 
 /**
- * Shared front half of Match and Repair dry-runs: migrate pairs, then fetch the
- * full Raindrop export. Rate limit, missing token, and auth failures resolve to
+ * Shared front half of Match and Repair dry-runs: fetch the full Raindrop
+ * export. Rate limit, missing token, and auth failures resolve to
  * `{ early }` built by the caller's empty-plan factory.
  * @template P
  * @param {(fields: object) => P} empty
  * @returns {Promise<{ early: P } | { csv: string, exportStartedAt: number }>}
  */
 export async function fetchExportForPlan(empty) {
-  await ensurePairsMigrated();
   if (await isRateLimited()) return { early: empty({ reason: "rate_limited" }) };
   const config = await getConfig();
   if (!config.token) {
@@ -272,8 +270,6 @@ export async function planMatchExisting() {
  * @returns {Promise<{ ok: boolean, paired: number, error?: string, reason?: string }>}
  */
 export async function applyMatchExisting(matched, { liveRaindropIds } = {}) {
-  await ensurePairsMigrated();
-
   if (!Array.isArray(matched)) {
     return { ok: false, paired: 0, error: "Invalid match list" };
   }

@@ -270,7 +270,6 @@ export async function resetAll(store, { integration = false } = {}) {
   presence.resetPresenceMemory();
   if (integration) seedIntegrationEdge();
   else seedEdge();
-  await store.ensurePairsMigrated();
   // Integration scenarios share one Raindrop client; clear engine pause between runs.
   if (integration && typeof store.clearRateLimit === "function") {
     await store.clearRateLimit();

@@ -24,7 +24,7 @@ An id mismatch, a 404, an id-only lookup, or a single snapshot is never
 evidence of intent to delete. The only delete signals are the ones in
 `docs/sync-engine.md` ("Deletes need evidence"): on Edge, an `onRemoved` event
 carrying the node payload; on Raindrop, the id in Trash, or its absence from a
-complete export snapshot (absence deletes enabled, migration complete) that a
+complete export snapshot (absence deletes enabled) that a
 later, independent export confirms. Even then, nothing is deleted while
 another live copy of the URL survives (the survival check).
 

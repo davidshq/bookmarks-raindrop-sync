@@ -10,8 +10,8 @@
 //      ids rebind by URL instead of reading as deletes;
 //   4. enqueue delete-edge only for paired ids with a positive signal (in
 //      Trash, or absent from a complete snapshot) whose URL no other live
-//      raindrop carries. Absence candidates are skipped while migration is
-//      partial, the snapshot is incomplete or aged out, or the
+//      raindrop carries. Absence candidates are skipped while the
+//      snapshot is incomplete or aged out, or the
 //      presenceDeletesEnabled flag is off. Trash candidates enqueue even
 //      then; every delete-edge re-runs the survival check at drain time
 //      against an export taken after enqueue;
@@ -48,7 +48,6 @@ import {
   pairsView,
   getConfig,
   applyPairChanges,
-  dropPairsV1Backup,
   pruneEdgeRemoved,
   setPairHealth,
   appendLog,
@@ -173,7 +172,7 @@ async function markFinish(presence, { presenceOnlyTries = 0 } = {}) {
 }
 
 /**
- * Pair health, v1 backup drop and ledger prune after a completed finish.
+ * Pair health and ledger prune after a completed finish.
  * @param {{ snapshot: import("./presence.js").PresenceSnapshot|null, treeIndex?: import("./tree-index.js").TreeIndex }} presence
  */
 async function afterCompletedFinish(presence, now) {
@@ -182,9 +181,6 @@ async function afterCompletedFinish(presence, now) {
   await setPairHealth(
     computePairHealth({ records: stored.records, treeIndex, snapshot: presence.snapshot, now })
   );
-  if (!stored.migrationPartial && (await dropPairsV1Backup())) {
-    await appendLog("info", "Dropped the pre-migration pair backup after a completed check.");
-  }
   await pruneEdgeRemoved(now);
 }
 
@@ -368,8 +364,7 @@ async function applyDeleteEvidence({ snapshot, trash, treeIndex, config, source 
   const tombstones = await getTombstones();
   const queued = await queuedDeleteEdgeIds();
   const candidates = new Set(pass.raindropCandidates);
-  const absenceAllowed =
-    config.presenceDeletesEnabled !== false && !stored.migrationPartial && !!urlSnap;
+  const absenceAllowed = config.presenceDeletesEnabled !== false && !!urlSnap;
 
   let trashJobs = 0;
   let absentJobs = 0;
@@ -467,7 +462,7 @@ async function pruneTombstonesFromSnapshot(snapshot) {
  *   client: import("./raindrop.js").RaindropClient,
  *   budget?: import("./wake-budget.js").WakeBudget|null,
  * }} opts
- * @returns {Promise<{ handled: number, scanComplete: boolean, pairedPending: number }>}
+ * @returns {Promise<{ scanComplete: boolean, pairedPending: number }>}
  */
 export async function runTrashHygienePeek({ client, budget }) {
   const config = await getConfig();
@@ -485,7 +480,6 @@ export async function runTrashHygienePeek({ client, budget }) {
   }
   const state = await getReconcileState();
   return {
-    handled: 0,
     scanComplete: !!state.trashScanComplete,
     pairedPending: Number(state.trashPairedPending) || 0,
   };

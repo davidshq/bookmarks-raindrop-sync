@@ -31,7 +31,6 @@ import {
   forgetSynced,
   forgetPairByRaindrop,
   getPairRecord,
-  getStoredPairs,
   applyPairChanges,
   getEdgeRemoved,
   removeEdgeRemoved,
@@ -1160,7 +1159,7 @@ async function processDeleteRaindrop(job, ctx) {
  * Raindrop→Edge delete. Re-checks the evidence against the current snapshot:
  * a raindrop that is live again, or whose URL survives under another id,
  * keeps the Edge bookmark (the latter rebinds the pair). Absence-signal jobs
- * also re-check presenceDeletesEnabled and migrationPartial. Skips the Edge
+ * also re-check presenceDeletesEnabled. Skips the Edge
  * remove when the bookmark sits under an effective `exclude` policy but still
  * clears the pair and tombstones so reconcile does not re-queue.
  */
@@ -1179,8 +1178,7 @@ async function processDeleteEdge(job, ctx) {
   // Jobs queued by older versions carry no signal; hold them to the absence rules.
   const signal = job.signal === "trash" ? "trash" : "absent";
   if (signal === "absent") {
-    const { migrationPartial } = await getStoredPairs();
-    if (config.presenceDeletesEnabled === false || migrationPartial) {
+    if (config.presenceDeletesEnabled === false) {
       await appendLog("info", `Skipped local delete for ${label}: absence-based deletes are off.`);
       await queue.remove(job.id);
       return;
